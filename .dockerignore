@@ -1,0 +1,18 @@
+# Git and IDE files
+.git
+.gitignore
+.idea/
+.vscode/
+
+# Python virtual environment and cache
+venv/
+deploy/
+__pycache__/
+*.pyc
+
+# Temporary user uploads
+uploads/
+
+# Docker files themselves
+Dockerfile
+.dockerignore
