@@ -150,7 +150,32 @@
             </div>
         </div>
     </div>
+
+    <div class="share-modal" id="shareModal">
+        <div class="share-content">
+            <h3>Share Your Match</h3>
+            
+            <div id="sharePreviewLoader" style="display: none;">
+                <div class="loading-spinner"></div>
+                <p style="margin-top: 15px; color: var(--text-secondary);">Creating your collage...</p>
+            </div>
+            
+            <div id="sharePreviewContent" style="display: none;">
+                <p style="font-size: 0.9rem; color: var(--text-muted); margin-bottom: 15px;">
+                    Here's a preview of your shareable image:
+                </p>
+                
+                <canvas id="collageCanvas" style="width: 100%; max-width: 400px; height: auto; border-radius: 8px;"></canvas>
+                
+                <div class="share-actions">
+                    <button class="btn btn-primary" id="shareNowBtn">Share Now</button>
+                    <button class="btn btn-secondary" id="downloadBtn">Download Image</button>
+                    <button class="btn btn-outline" id="cancelShareBtn">Cancel</button>
+                </div>
+            </div>
+        </div>
+    </div>
     
-    <script src="{{ url_for('static', filename='main.js') }}"></script>
+    <script src="{{ url_for('static', filename='main.js') }}?v=1.2"></script>
 </body>
 </html>
