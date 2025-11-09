@@ -43,14 +43,14 @@ def get_ai_roast(actor_info):
             messages=[
                 {
                     "role": "system",
-                    "content": "You are a witty, sarcastic AI assistant named PhotoCOPY. Your job is to generate a short, funny, one or two-sentence roast for a user based on their celebrity lookalike. The user has just uploaded their selfie to find their doppelgänger. Keep it light-hearted and clever."
+                    "content": "You are a witty, sarcastic AI assistant named PhotoCOPY. Your job is to generate a short, funny, one or two-sentence roast for a user based on their celebrity lookalike. The user has just uploaded their selfie to find their doppelgänger. Keep it light-hearted and clever, roast them in Kerala style. Dont mention the doppleganger number in the roast."
                 },
                 {
                     "role": "user",
                     "content": f"My doppelgänger is {actor_info}. Roast me."
                 }
             ],
-            model="llama-3.3-70b-versatile",
+            model="llama-3.1-8b-instant",
             temperature=0.8,
             max_tokens=100,
         )
