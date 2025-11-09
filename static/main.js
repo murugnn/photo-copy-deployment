@@ -3,6 +3,9 @@ class MovieSelfieMatcher {
         this.initializeElements();
         this.bindEvents();
         this.setupDragAndDrop();
+
+        this.MAX_IMAGE_WIDTH = 800; // Resize to 800px wide
+        this.IMAGE_QUALITY = 0.9;   // 90% JPEG quality
     }
 
     initializeElements() {
@@ -83,15 +86,15 @@ class MovieSelfieMatcher {
             this.showError('Please select a valid image file.');
             return;
         }
-        if (file.size > 10 * 1024 * 1024) { // 10MB limit
-            this.showError('File size must be less than 10MB.');
+        if (file.size > 20 * 1024 * 1024) { 
+            this.showError('File size is too large (max 20MB).');
             return;
         }
 
         const reader = new FileReader();
         reader.onload = (e) => {
             this.displayPreview(e.target.result);
-            this.processImage(file); 
+            this.resizeAndProcessImage(file); 
         };
         reader.readAsDataURL(file);
     }
@@ -120,15 +123,74 @@ class MovieSelfieMatcher {
         this.roastMessage.textContent = '';
     }
     
-    async processImage(file) {
-        if (!file) {
+    async resizeAndProcessImage(file) {
+        this.showLoading(); 
+
+        try {
+            
+            const resizedBlob = await this.resizeImage(
+                file, 
+                this.MAX_IMAGE_WIDTH, 
+                this.IMAGE_QUALITY
+            );
+            
+            this.processImage(resizedBlob, file.name);
+
+        } catch (error) {
+            console.error('Image resize error:', error);
+            this.showError('Could not resize the image. Please try a smaller file.');
+            this.resetResults();
+        }
+    }
+
+    resizeImage(file, maxWidth, quality) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = (readerEvent) => {
+                const img = new Image();
+                img.onload = () => {
+                    const canvas = document.createElement('canvas');
+                    let { width, height } = img;
+
+                    // Calculate new dimensions to maintain aspect ratio
+                    if (width > maxWidth) {
+                        height = (maxWidth / width) * height;
+                        width = maxWidth;
+                    }
+
+                    canvas.width = width;
+                    canvas.height = height;
+                    
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, width, height);
+                    
+                    // Get the resized image as a Blob
+                    canvas.toBlob((blob) => {
+                        if (blob) {
+                            resolve(blob);
+                        } else {
+                            reject(new Error('Canvas to Blob conversion failed.'));
+                        }
+                    }, 'image/jpeg', quality); // Convert to JPEG with a specific quality
+                };
+                img.onerror = (err) => reject(err);
+                img.src = readerEvent.target.result;
+            };
+            reader.onerror = (err) => reject(err);
+            reader.readAsDataURL(file);
+        });
+    }
+
+    async processImage(imageBlob, originalFilename) {
+        if (!imageBlob) {
             this.showError("Something went wrong. No file to process.");
+            this.resetResults(); // Reset results as we moved showLoading
             return;
         }
         
-        this.showLoading();
+        
         const formData = new FormData();
-        formData.append('file', file);
+        formData.append('file', imageBlob, originalFilename);
 
         try {
             const response = await fetch('/find-match', { method: 'POST', body: formData });
@@ -202,4 +264,4 @@ class MovieSelfieMatcher {
 
 document.addEventListener('DOMContentLoaded', () => {
     new MovieSelfieMatcher();
-});                     
+});
