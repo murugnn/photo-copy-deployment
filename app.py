@@ -32,23 +32,27 @@ except Exception as e:
     print(f"Could not initialize Groq client: {e}. Roasting feature will be disabled.")
 
 
-def get_ai_roast(actor_info):
+# CHANGE THIS:
+# def get_ai_roast(actor_info):
+# TO THIS:
+def get_ai_roast():
     """
-    Generates a witty roast using the Groq API and Llama3.
+    Generates a witty, generic roast using the Groq API and Llama3.
     """
     if not groq_client:
         return "The AI is on a coffee break. But let's be real, it probably thinks your face broke its algorithm."
 
     try:
+        # --- REPLACE THE 'messages' LIST WITH THIS ---
         chat_completion = groq_client.chat.completions.create(
             messages=[
                 {
                     "role": "system",
-                    "content": "You are a witty, sarcastic AI assistant named PhotoCOPY. Your job is to generate a short, funny, one or two-sentence roast for a user based on their celebrity lookalike. The user has just uploaded their selfie to find their doppelgänger. Keep it light-hearted and clever, roast them in Kerala style. Dont mention the doppleganger number in the roast."
+                    "content": "You are a witty, sarcastic AI assistant named PhotoCOPY. Your job is to generate a short, funny, one or two-sentence roast for a user who just used your app to find their anonymous celebrity lookalike. The roast must be generic, light-hearted, and in a clever 'Kerala style' (like a backhanded compliment from a relative). Do not mention any specific names or numbers."
                 },
                 {
                     "role": "user",
-                    "content": f"My doppelgänger is {actor_info}. Roast me."
+                    "content": "I just found my match. Now roast me."
                 }
             ],
             model="llama-3.1-8b-instant",
@@ -60,7 +64,6 @@ def get_ai_roast(actor_info):
     except Exception as e:
         print(f"Error calling Groq API: {e}")
         return "The AI tried to think of a roast, but seeing your face caused a short circuit. Congrats?"
-
 
 def find_best_match(user_image_path):
     """
@@ -133,12 +136,13 @@ def find_match_endpoint():
         # This part now works perfectly
         actor_name = f"Doppelgänger #{matched_filename.split('.')[0].split('_')[-1]}"
 
-        roast_message = get_ai_roast(actor_name)
+        roast_message = get_ai_roast()
 
         return jsonify({
             'success': True,
             'matched_image_url': matched_image_url,
-            'roast_message': roast_message
+            'roast_message': roast_message,
+            'actor_name': actor_name
         })
 
 if __name__ == '__main__':
