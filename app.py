@@ -4,21 +4,22 @@ import face_recognition
 from flask import Flask, request, jsonify, url_for, render_template
 from werkzeug.utils import secure_filename
 from groq import Groq
-from dotenv import load_dotenv  # <-- 1. IMPORT THE FUNCTION
+from dotenv import load_dotenv
 
-# --- LOAD ENVIRONMENT VARIABLES ---
-load_dotenv()  # <-- 2. CALL THE FUNCTION TO LOAD .env
+load_dotenv() 
 
 app = Flask(__name__)
 
 # --- CONFIGURATION ---
 UPLOAD_FOLDER = 'uploads'
 ENCODINGS_FILE = "face_encodings.npy"
+# --- 1. ADD THIS LINE ---
+# This is the path *relative to the 'static' folder*
+DB_STATIC_PATH = 'generic_face_database' 
 app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
 # --- GROQ AI CLIENT INITIALIZATION ---
-# This part now works because load_dotenv() has loaded the key
 try:
     groq_client = Groq(api_key=os.environ.get("GROQ_API_KEY"))
     if not os.environ.get("GROQ_API_KEY"):
@@ -70,7 +71,8 @@ def find_best_match(user_image_path):
 
     try:
         known_encodings_dict = np.load(ENCODINGS_FILE, allow_pickle=True).item()
-        known_face_paths = list(known_encodings_dict.keys())
+        # --- 2. RENAME VARIABLE for clarity (was known_face_paths) ---
+        known_face_filenames = list(known_encodings_dict.keys())
         known_face_encodings = list(known_encodings_dict.values())
     except Exception as e:
         return None, f"Error loading encodings file: {e}"
@@ -87,9 +89,10 @@ def find_best_match(user_image_path):
     
     face_distances = face_recognition.face_distance(known_face_encodings, user_face_encoding)
     best_match_index = np.argmin(face_distances)
-    best_match_path = known_face_paths[best_match_index]
+    # Get the filename (e.g., 'face_1.jpg')
+    best_match_filename = known_face_filenames[best_match_index]
     
-    return best_match_path, None
+    return best_match_filename, None # Return the filename
 
 @app.route('/')
 def home():
@@ -109,18 +112,25 @@ def find_match_endpoint():
         user_image_path = os.path.join(app.config['UPLOAD_FOLDER'], filename)
         file.save(user_image_path)
 
-        matched_image_path, error = find_best_match(user_image_path)
+        # --- 3. THIS SECTION IS NOW FIXED ---
+        # The function now returns just the filename (e.g., 'face_1.jpg')
+        matched_filename, error = find_best_match(user_image_path)
         
         os.remove(user_image_path)
 
         if error:
             return jsonify({'success': False, 'error': error}), 500
 
-        relative_path = os.path.relpath(matched_image_path, 'static')
-        url_path = '/'.join(relative_path.split(os.sep))
+        # We build the URL path from the DB subfolder and the filename
+        # This becomes 'generic_face_database/face_1.jpg'
+        url_path = os.path.join(DB_STATIC_PATH, matched_filename)
+        
+        # Ensure it uses forward slashes for the URL (important for Windows)
+        url_path = url_path.replace(os.sep, '/') 
+
         matched_image_url = url_for('static', filename=url_path, _external=True)
         
-        matched_filename = os.path.basename(matched_image_path)
+        # This part now works perfectly
         actor_name = f"Doppelgänger #{matched_filename.split('.')[0].split('_')[-1]}"
 
         roast_message = get_ai_roast(actor_name)
@@ -132,5 +142,4 @@ def find_match_endpoint():
         })
 
 if __name__ == '__main__':
-    # The port was 5000 in your code, keeping it that way.
     app.run(debug=True, host='0.0.0.0', port=5000)
