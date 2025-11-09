@@ -579,9 +579,17 @@ body {
         flex-direction: column;
         align-items: stretch;
     }
+    
+    /* Make buttons in upload-actions stack nicely on mobile */
+    .upload-actions {
+        flex-direction: row; /* Keep them side-by-side */
+        gap: 8px; /* Reduce gap */
+    }
 
     .btn {
         width: 100%;
+        font-size: 0.9rem; /* Slightly smaller text */
+        padding: 12px 8px; /* Adjust padding */
     }
 
     .match-info {
@@ -607,6 +615,11 @@ body {
     .results-header h2 {
         font-size: 1.5rem;
     }
+
+    /* Stack upload buttons on very small screens */
+    .upload-actions {
+        flex-direction: column;
+    }
 }
 
 /* Animations */
@@ -623,4 +636,48 @@ body {
 
 .fade-in-up {
     animation: fadeInUp 0.6s ease-out;
+}
+
+.camera-modal {
+  display: none; /* Hidden by default */
+  position: fixed;
+  z-index: 1000;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  background-color: rgba(0,0,0,0.8);
+  /* Use flex to center the content */
+  display: none;
+  align-items: center;
+  justify-content: center;
+}
+
+.camera-content {
+  background: var(--background-card); /* Use your card background */
+  backdrop-filter: blur(20px);
+  padding: 20px;
+  border-radius: var(--border-radius);
+  text-align: center;
+  box-shadow: var(--shadow-lg);
+  max-width: 90vw;
+  border: 2px solid var(--border-color);
+}
+
+#webcamVideo {
+  width: 100%;
+  max-width: 640px;
+  height: auto;
+  border-radius: var(--border-radius);
+  background: #000;
+  margin-bottom: 20px;
+  /* Flip it to be a "mirror" */
+  transform: scaleX(-1); 
+}
+
+.camera-actions {
+  display: flex;
+  justify-content: center;
+  gap: 15px;
 }

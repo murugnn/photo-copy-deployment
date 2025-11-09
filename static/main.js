@@ -6,6 +6,8 @@ class MovieSelfieMatcher {
 
         this.MAX_IMAGE_WIDTH = 800; // Resize to 800px wide
         this.IMAGE_QUALITY = 0.9;   // 90% JPEG quality
+        
+        this.stream = null; // To store the webcam stream
     }
 
     initializeElements() {
@@ -16,6 +18,14 @@ class MovieSelfieMatcher {
         this.previewImage = document.getElementById('previewImage');
         this.uploadBtn = document.getElementById('uploadBtn');
         this.clearBtn = document.getElementById('clearBtn');
+
+        // --- NEW Camera Elements ---
+        this.cameraBtn = document.getElementById('cameraBtn');
+        this.cameraModal = document.getElementById('cameraModal');
+        this.webcamVideo = document.getElementById('webcamVideo');
+        this.snapshotCanvas = document.getElementById('snapshotCanvas');
+        this.snapBtn = document.getElementById('snapBtn');
+        this.cancelCameraBtn = document.getElementById('cancelCameraBtn');
 
         // --- Results Elements ---
         this.resultsContent = document.getElementById('resultsContent');
@@ -39,12 +49,18 @@ class MovieSelfieMatcher {
     }
 
     bindEvents() {
+        // Original events
         this.uploadBtn.addEventListener('click', () => this.fileInput.click());
         this.clearBtn.addEventListener('click', () => this.clearImage());
         this.fileInput.addEventListener('change', (e) => this.handleFileSelect(e));
         this.uploadArea.addEventListener('click', () => this.fileInput.click());
         this.shareBtn.addEventListener('click', () => this.shareResult());
         this.retryBtn.addEventListener('click', () => this.resetApplication());
+
+        // --- NEW Camera Events ---
+        this.cameraBtn.addEventListener('click', () => this.startCamera());
+        this.cancelCameraBtn.addEventListener('click', () => this.stopCamera());
+        this.snapBtn.addEventListener('click', () => this.snapPhoto());
     }
 
     setupDragAndDrop() {
@@ -127,7 +143,6 @@ class MovieSelfieMatcher {
         this.showLoading(); 
 
         try {
-            
             const resizedBlob = await this.resizeImage(
                 file, 
                 this.MAX_IMAGE_WIDTH, 
@@ -143,41 +158,45 @@ class MovieSelfieMatcher {
         }
     }
 
-    resizeImage(file, maxWidth, quality) {
+    /**
+     * MODIFIED to accept a File OR Blob by using URL.createObjectURL
+     * instead of FileReader.
+     */
+    resizeImage(fileOrBlob, maxWidth, quality) {
         return new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = (readerEvent) => {
-                const img = new Image();
-                img.onload = () => {
-                    const canvas = document.createElement('canvas');
-                    let { width, height } = img;
+            const img = new Image();
+            img.onload = () => {
+                const canvas = document.createElement('canvas');
+                let { width, height } = img;
 
-                    // Calculate new dimensions to maintain aspect ratio
-                    if (width > maxWidth) {
-                        height = (maxWidth / width) * height;
-                        width = maxWidth;
+                // Calculate new dimensions to maintain aspect ratio
+                if (width > maxWidth) {
+                    height = (maxWidth / width) * height;
+                    width = maxWidth;
+                }
+
+                canvas.width = width;
+                canvas.height = height;
+                
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(img, 0, 0, width, height);
+                
+                // Get the resized image as a Blob
+                canvas.toBlob((blob) => {
+                    URL.revokeObjectURL(img.src); // Clean up the object URL
+                    if (blob) {
+                        resolve(blob);
+                    } else {
+                        reject(new Error('Canvas to Blob conversion failed.'));
                     }
-
-                    canvas.width = width;
-                    canvas.height = height;
-                    
-                    const ctx = canvas.getContext('2d');
-                    ctx.drawImage(img, 0, 0, width, height);
-                    
-                    // Get the resized image as a Blob
-                    canvas.toBlob((blob) => {
-                        if (blob) {
-                            resolve(blob);
-                        } else {
-                            reject(new Error('Canvas to Blob conversion failed.'));
-                        }
-                    }, 'image/jpeg', quality); // Convert to JPEG with a specific quality
-                };
-                img.onerror = (err) => reject(err);
-                img.src = readerEvent.target.result;
+                }, 'image/jpeg', quality); // Convert to JPEG with a specific quality
             };
-            reader.onerror = (err) => reject(err);
-            reader.readAsDataURL(file);
+            img.onerror = (err) => {
+                URL.revokeObjectURL(img.src); // Clean up on error
+                reject(err);
+            };
+            // This works for both File and Blob objects
+            img.src = URL.createObjectURL(fileOrBlob);
         });
     }
 
@@ -187,7 +206,6 @@ class MovieSelfieMatcher {
             this.resetResults(); // Reset results as we moved showLoading
             return;
         }
-        
         
         const formData = new FormData();
         formData.append('file', imageBlob, originalFilename);
@@ -230,11 +248,8 @@ class MovieSelfieMatcher {
         
         this.matchedImage.src = data.matched_image_url;
         
-        const urlParts = data.matched_image_url.split('/');
-        const filename = urlParts[urlParts.length - 1];
-        const actorNumber = filename.split('.')[0].split('_')[1] || 'X';
-        
-        this.matchedName.textContent = `Doppelgänger #${actorNumber}`;
+        // This line was updated in your code to use actor_name
+        this.matchedName.textContent = data.actor_name || "Doppelgänger";
         this.matchedMovie.textContent = 'From the Movie Database -- custom made';
         
         // Display the roast message from the server
@@ -259,6 +274,56 @@ class MovieSelfieMatcher {
 
     showError(message) {
         alert(`Oops! Something went wrong:\n\n${message}`);
+    }
+
+    // --- NEW CAMERA METHODS ---
+
+    async startCamera() {
+        try {
+            this.stream = await navigator.mediaDevices.getUserMedia({ video: true });
+            this.webcamVideo.srcObject = this.stream;
+            this.cameraModal.style.display = 'flex';
+        } catch (err) {
+            console.error("Error accessing camera:", err);
+            this.showError("Could not access camera. Please check your browser permissions.");
+        }
+    }
+
+    stopCamera() {
+        if (this.stream) {
+            this.stream.getTracks().forEach(track => track.stop());
+        }
+        this.stream = null;
+        this.cameraModal.style.display = 'none';
+    }
+
+    snapPhoto() {
+        const context = this.snapshotCanvas.getContext('2d');
+        this.snapshotCanvas.width = this.webcamVideo.videoWidth;
+        this.snapshotCanvas.height = this.webcamVideo.videoHeight;
+        
+        // Flip context to un-mirror the CSS-mirrored video
+        context.translate(this.snapshotCanvas.width, 0);
+        context.scale(-1, 1);
+        // Draw the video frame onto the canvas
+        context.drawImage(this.webcamVideo, 0, 0, this.snapshotCanvas.width, this.snapshotCanvas.height);
+        
+        // Stop the camera
+        this.stopCamera();
+        
+        // Convert the canvas to a blob
+        this.snapshotCanvas.toBlob((blob) => {
+            // Convert Blob to a File object so it can be processed
+            // by the exact same pipeline as a user upload.
+            const snapshotFile = new File([blob], 'webcam_snapshot.jpg', {
+                type: 'image/jpeg',
+                lastModified: Date.now()
+            });
+            
+            // Now, just call handleFile like you would a normal upload
+            this.handleFile(snapshotFile);
+
+        }, 'image/jpeg', this.IMAGE_QUALITY);
     }
 }
 
