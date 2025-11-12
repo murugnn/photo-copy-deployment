@@ -6,21 +6,18 @@
     <title>PhotoCOPY - The Doppelgänger Finder</title>
 
     <meta name="google-site-verification" content="KmFigbxM-B3eTGU3j9KJg76zqoPZ0DWDfq9q5tMxL0A" />
-    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Malayalam:wght@400;600;700;800&display=swap" rel="stylesheet">
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='myicon.png') }}">
+
+    
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-    <div class="animated-background">
-        <div class="graph-lines"></div>
-        <div class="floating-particles"></div>
-    </div>
-    
+
     <div class="container">
         <header class="header">
             <div class="header-content">
                 <h1 class="title">
-                    <span class="title-icon"></span>
-                    <span class="malayalam-title">PhotoCOPY</span>
+                    <canvas id="header-canvas"></canvas>
                 </h1>
                 <p class="subtitle">Unlock your useless twin—because why not?</p>
             </div>
@@ -31,7 +28,7 @@
                 <div class="upload-section">
                     <div class="upload-card">
                         <div class="upload-header">
-                            <h2>Beam Up Your Selfie!</h2>
+                            <h2><span>Beam</span> Up Your Selfie!</h2>
                             <p>Drag and drop or click to select</p>
                         </div>
                         
@@ -77,7 +74,7 @@
                 <div class="results-section">
                     <div class="results-card">
                         <div class="results-header">
-                            <h2>Starring: You, in a role you never auditioned for!</h2>
+                            <h2><span>Starring:</span> You, in a role you never auditioned for!</h2>
                             <p>Celebrity lookalike detection</p>
                         </div>
 
@@ -96,14 +93,19 @@
                             </div>
 
                             <div class="results-display" id="resultsDisplay" style="display: none;">
-                                <div class="match-info">
-                                    <img id="matchedImage" class="matched-image" alt="Matched celebrity">
-                                    <div class="match-details">
+                                <div class="match-info" id="matchInfo">
+                                    <div class="matched-image-container">
+                                        <img id="matchedImage" class="matched-image" alt="Matched celebrity">
+                                        <div class="verified-badge" id="verifiedBadge" style="display: none;">
+                                            <span id="verifiedPercent"></span> 
+                                        </div>
+                                    </div>
+                                    <div class="match-details" id="matchDetails" style="display: none;">
                                         <h3 id="matchedName" class="matched-name"></h3>
                                         <p id="matchedMovie" class="matched-movie"></p>
                                     </div>
                                 </div>
-                                
+
                                 <div class="roast-container" id="roastContainer" style="display: none;">
                                     <p class="roast-title">WithoutChaya AI Says:</p>
                                     <p class="roast-message" id="roastMessage"></p>
@@ -111,9 +113,11 @@
                             </div>
 
                             <div class="loading-state" id="loadingState" style="display: none;">
-                                <div class="loading-spinner"></div>
+                                <div class="match-finder-animation">
+                                    <img id="loadingImageCycler" src="" alt="Searching..." />
+                                </div>
                                 <p class="loading-text">Analyzing your image...</p>
-                                <p class="loading-subtext">Lights, camera, facial confusion—your movie twin is loading!</p>
+                                <p class="loading-subtext">Searching 450,000+ faces for your twin...</p>
                             </div>
                         </div>
 
@@ -135,11 +139,31 @@
             </div>
         </main>
 
-        <footer class="footer">
-            <p>&copy; 2025 PhotoCOPY. Powered by Team WithoutCHAYA.</p>
-        </footer>
+        <!-- ✅ Updated Footer with Buy Me a Coffee -->
+  
+       <footer class="footer">
+  <a 
+    href="https://buymeacoffee.com/murugnn9d" 
+    target="_blank" 
+    rel="noopener noreferrer"
+    class="coffee-btn-icon"
+  >
+    <img 
+      src="{{ url_for('static', filename='buymeacoffee.png') }}" 
+      alt="Buy Me a Coffee"
+      class="coffee-logo"
+    >
+  </a>
+
+  <p>&copy; 2025 PhotoCOPY. Powered by Team WithoutCHAYA.</p>
+</footer>
+
+
+
+
     </div>
     
+    <!-- Existing Modals -->
     <div class="camera-modal" id="cameraModal">
         <div class="camera-content">
             <video id="webcamVideo" autoplay playsinline></video>
@@ -150,23 +174,19 @@
             </div>
         </div>
     </div>
-
+    
     <div class="share-modal" id="shareModal">
         <div class="share-content">
             <h3>Share Your Match</h3>
-            
             <div id="sharePreviewLoader" style="display: none;">
                 <div class="loading-spinner"></div>
                 <p style="margin-top: 15px; color: var(--text-secondary);">Creating your collage...</p>
             </div>
-            
             <div id="sharePreviewContent" style="display: none;">
                 <p style="font-size: 0.9rem; color: var(--text-muted); margin-bottom: 15px;">
                     Here's a preview of your shareable image:
                 </p>
-                
                 <canvas id="collageCanvas" style="width: 100%; max-width: 400px; height: auto; border-radius: 8px;"></canvas>
-                
                 <div class="share-actions">
                     <button class="btn btn-primary" id="shareNowBtn">Share Now</button>
                     <button class="btn btn-secondary" id="downloadBtn">Download Image</button>
@@ -175,7 +195,122 @@
             </div>
         </div>
     </div>
+
+    <!-- Scripts -->
+    <script src="{{ url_for('static', filename='main.js') }}?v=2.2"></script> 
+    <script type="module" src="{{ url_for('static', filename='particle-header.js') }}"></script>
+
+    <!-- Floating Version Tag -->
+    <div id="versionTag">V2</div>
+    <script>
+    document.addEventListener('DOMContentLoaded', () => {
+        const tag = document.getElementById('versionTag');
+        let isDragging = false;
+        let offsetX = 0, offsetY = 0;
+
+        const clamp = (val, min, max) => Math.max(min, Math.min(max, val));
+
+        function moveAt(x, y) {
+            const newX = clamp(x - offsetX, 0, window.innerWidth - tag.offsetWidth);
+            const newY = clamp(y - offsetY, 0, window.innerHeight - tag.offsetHeight);
+            tag.style.left = `${newX}px`;
+            tag.style.top = `${newY}px`;
+            tag.style.right = 'auto';
+            tag.style.bottom = 'auto';
+        }
+
+        function snapToEdge() {
+            const rect = tag.getBoundingClientRect();
+            const screenMid = window.innerWidth / 2;
+            if (rect.left + rect.width / 2 < screenMid) {
+                tag.style.left = '10px';
+                tag.style.right = 'auto';
+            } else {
+                tag.style.right = '10px';
+                tag.style.left = 'auto';
+            }
+        }
+
+        tag.addEventListener('mousedown', (e) => {
+            isDragging = true;
+            const rect = tag.getBoundingClientRect();
+            offsetX = e.clientX - rect.left;
+            offsetY = e.clientY - rect.top;
+            tag.style.cursor = 'grabbing';
+            tag.style.transition = 'none';
+        });
+
+        document.addEventListener('mousemove', (e) => {
+            if (!isDragging) return;
+            moveAt(e.clientX, e.clientY);
+        });
+
+        document.addEventListener('mouseup', () => {
+            if (!isDragging) return;
+            isDragging = false;
+            tag.style.cursor = 'grab';
+            tag.style.transition = 'left 0.25s ease-out, right 0.25s ease-out';
+            snapToEdge();
+        });
+
+        tag.addEventListener('touchstart', (e) => {
+            isDragging = true;
+            const rect = tag.getBoundingClientRect();
+            const touch = e.touches[0];
+            offsetX = touch.clientX - rect.left;
+            offsetY = touch.clientY - rect.top;
+            tag.style.transition = 'none';
+        }, { passive: true });
+
+        tag.addEventListener('touchmove', (e) => {
+            if (!isDragging) return;
+            e.preventDefault();
+            const touch = e.touches[0];
+            moveAt(touch.clientX, touch.clientY);
+        }, { passive: false });
+
+        tag.addEventListener('touchend', () => {
+            if (!isDragging) return;
+            isDragging = false;
+            tag.style.transition = 'left 0.25s ease-out, right 0.25s ease-out';
+            snapToEdge();
+        });
+
+        window.addEventListener('resize', () => snapToEdge());
+    });
+    </script>
+
+    <!-- Buy Me a Coffee Button Styles -->
+    <style>
+    .coffee-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.4em;
+        background: #ffdd00;
+        color: #000;
+        font-weight: 600;
+        text-decoration: none;
+        border-radius: 40px;
+        padding: 0.6em 1.2em;
+        margin-top: 0.6rem;
+        box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        transition: all 0.25s ease;
+    }
+    .coffee-btn:hover {
+        background: #ffe34f;
+        transform: translateY(-2px);
+        box-shadow: 0 6px 10px rgba(0,0,0,0.15);
+    }
+    .footer {
+        text-align: center;
+        padding: 2rem 0;
+        font-family: 'Inter', sans-serif;
+        color: #333;
+        border-top: 1px solid rgba(0,0,0,0.05);
+    }
+    </style>
+
     
-    <script src="{{ url_for('static', filename='main.js') }}?v=1.2"></script>
 </body>
 </html>

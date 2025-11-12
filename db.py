@@ -7,7 +7,6 @@ import yt_dlp
 from mtcnn import MTCNN
 import numpy as np
 
-# --- 1. Upgraded Video Downloader ---
 def download_hd_video(url, output_path='video.mp4', min_height=720):
     """
     Downloads a video from YouTube, attempting to get at least 720p quality.
@@ -29,7 +28,6 @@ def download_hd_video(url, output_path='video.mp4', min_height=720):
         print(f"An error occurred during download: {e}")
         return False
 
-# --- 2. Upgraded Database Creator with Quality Filters ---
 def create_high_quality_face_db(video_path, output_folder, frame_interval=30, 
                                 min_eye_distance=30, padding_pixels=25, jpeg_quality=95):
     """
@@ -70,24 +68,19 @@ def create_high_quality_face_db(video_path, output_folder, frame_interval=30,
             total_faces_detected += len(faces)
             
             for face in faces:
-                # --- QUALITY FILTERING ---
-                # 1. Confidence Score Filter
                 if face['confidence'] < 0.98:
                     continue
 
-                # 2. Face Size / Resolution Filter (THE MOST IMPORTANT ONE)
                 keypoints = face['keypoints']
                 left_eye = np.array(keypoints['left_eye'])
                 right_eye = np.array(keypoints['right_eye'])
                 eye_distance = np.linalg.norm(left_eye - right_eye)
 
                 if eye_distance < min_eye_distance:
-                    continue # Skip this face, it's too small and will be low-res.
+                    continue 
 
-                # --- IF FACE IS HIGH-QUALITY, PROCEED WITH CROPPING ---
                 x, y, w, h = face['box']
                 
-                # 3. Add Padding to the Crop
                 x1 = max(0, x - padding_pixels)
                 y1 = max(0, y - padding_pixels)
                 x2 = min(frame.shape[1], x + w + padding_pixels)
@@ -111,13 +104,11 @@ def create_high_quality_face_db(video_path, output_folder, frame_interval=30,
     cap.release()
     print(f"\nExtraction complete. Your database now contains {saved_face_count} high-quality faces.")
 
-# --- Main Execution Block ---
 if __name__ == "__main__":
     YOUTUBE_URL = "https://youtube.com/shorts/mMx-cwXxw1M?si=OJQCtIuCe5xKe6gB"
     VIDEO_FILENAME = "temp_video.mp4"
     DB_FOLDER_NAME = "generic_face_database"
     
-    # --- Script Execution ---
     if download_hd_video(YOUTUBE_URL, VIDEO_FILENAME):
         create_high_quality_face_db(
             video_path=VIDEO_FILENAME, 
