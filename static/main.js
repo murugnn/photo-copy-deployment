@@ -89,47 +89,32 @@ class MovieSelfieMatcher {
     }
 
     bindEvents() {
-    // --- Core App Events ---
-    this.uploadBtn.addEventListener('click', () => this.fileInput.click());
-    this.retryBtn.addEventListener('click', () => this.fileInput.click()); // ✅ Added line
-    this.clearBtn.addEventListener('click', () => this.clearImage());
-    this.fileInput.addEventListener('change', (e) => this.handleFileSelect(e));
-    this.uploadArea.addEventListener('click', () => this.fileInput.click());
-    this.shareBtn.addEventListener('click', () => this.showSharePreview());
-    this.shareNowBtn.addEventListener('click', () => this.shareNow());
-    this.downloadBtn.addEventListener('click', () => this.downloadImage());
-    this.cancelShareBtn.addEventListener('click', () => this.cancelShare());
-    this.cameraBtn.addEventListener('click', () => this.startCamera());
-    this.cancelCameraBtn.addEventListener('click', () => this.stopCamera());
-    this.snapBtn.addEventListener('click', () => this.snapPhoto());
-
-    // --- Particle Animation Events ---
-    window.addEventListener("resize", () => this.handleResize());
-    window.addEventListener("mousemove", (e) => this.handleMouseMove(e));
-    window.addEventListener("touchmove", (e) => this.handleTouchMove(e), { passive: false });
-    window.addEventListener("touchstart", () => this.handleTouchStart());
-    window.addEventListener("touchend", () => this.handleTouchEnd());
-    window.addEventListener("mouseleave", () => this.handleMouseLeave());
-}
+        // --- Core App Events ---
+        this.uploadBtn.addEventListener('click', () => this.fileInput.click());
+        this.retryBtn.addEventListener('click', () => this.fileInput.click());
+        this.clearBtn.addEventListener('click', () => this.clearImage());
+        this.fileInput.addEventListener('change', (e) => this.handleFileSelect(e));
+        this.uploadArea.addEventListener('click', () => this.fileInput.click());
+        this.shareBtn.addEventListener('click', () => this.showSharePreview());
+        this.shareNowBtn.addEventListener('click', () => this.shareNow());
+        this.downloadBtn.addEventListener('click', () => this.downloadImage());
+        this.cancelShareBtn.addEventListener('click', () => this.cancelShare());
+        this.cameraBtn.addEventListener('click', () => this.startCamera());
+        this.cancelCameraBtn.addEventListener('click', () => this.stopCamera());
+        this.snapBtn.addEventListener('click', () => this.snapPhoto());
+    
+        // --- Particle Animation Events ---
+        window.addEventListener("resize", () => this.handleResize());
+        window.addEventListener("mousemove", (e) => this.handleMouseMove(e));
+        window.addEventListener("touchmove", (e) => this.handleTouchMove(e), { passive: false });
+        window.addEventListener("touchstart", () => this.handleTouchStart());
+        window.addEventListener("touchend", () => this.handleTouchEnd());
+        window.addEventListener("mouseleave", () => this.handleMouseLeave());
+    }
 
 
     // --- All other functions (setupDragAndDrop, handleFile, displayPreview, etc.) ---
-    // ... (They are all correct from the previous step) ...
-
-    // (This is the full class. I'm just showing the new functions below)
-    // (Your existing functions like setupDragAndDrop, handleFile, displayPreview, etc. go here)
     
-    // --- PASTE ALL YOUR EXISTING FUNCTIONS HERE ---
-    // (setupDragAndDrop, preventDefaults, handleFileSelect, handleFile,
-    // displayPreview, clearImage, resetResults, resizeAndProcessImage,
-    // resizeImage, processImage, showLoading, displayResults,
-    // startImageCycler, stopImageCycler, showSharePreview, loadImage,
-    // wrapText, createCollageCanvas, shareNow, downloadImage, cancelShare,
-    // resetApplication, displayAppError, showSystemError,
-    // startCamera, stopCamera, snapPhoto)
-    
-    // --- THIS IS THE START OF THE LOGIC FROM THE OLD `main.js` ---
-    // ... (Your other methods) ...
     setupDragAndDrop() {
         ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
             this.uploadArea.addEventListener(eventName, this.preventDefaults, false);
@@ -170,86 +155,106 @@ class MovieSelfieMatcher {
         };
         reader.readAsDataURL(file);
     }
+    
     displayPreview(imageSrc) {
-    this.previewImage.src = imageSrc;
-    this.previewImage.style.display = 'block';
-    this.previewImage.style.border = '2px dashed var(--primary-color)';
-    this.uploadPlaceholder.style.display = 'none';
-    this.clearBtn.style.display = 'inline-flex';
-    this.userImageSrc = imageSrc;
-}
-
-clearImage() {
-    console.log("🔄 Resetting PhotoCOPY to initial state...");
-
-    // --- Stop any running animations or loaders ---
-    this.stopImageCycler();
-
-    // --- Hide preview image and reset upload area ---
-    this.previewImage.src = "";
-    this.previewImage.style.display = "none";
-    this.previewImage.style.border = "none";
-
-    // --- Reset placeholder and clear button ---
-    this.uploadPlaceholder.style.display = "flex";
-    this.clearBtn.style.display = "none";
-    this.fileInput.value = "";
-
-    // --- Reset camera stream if active ---
-    if (this.stream) {
-        this.stream.getTracks().forEach(track => track.stop());
-        this.stream = null;
+        this.previewImage.src = imageSrc;
+        this.previewImage.style.display = 'block';
+        this.previewImage.style.border = '2px dashed var(--primary-color)';
+        this.uploadPlaceholder.style.display = 'none';
+        this.clearBtn.style.display = 'inline-flex';
+        this.userImageSrc = imageSrc;
     }
 
-    // --- Hide results and loading sections ---
-    if (this.resultsPlaceholder) this.resultsPlaceholder.style.display = "flex";
-    if (this.resultsDisplay) this.resultsDisplay.style.display = "none";
-    if (this.loadingState) this.loadingState.style.display = "none";
-    if (this.resultsActions) this.resultsActions.style.display = "none";
-    if (this.roastContainer) this.roastContainer.style.display = "none";
-    if (this.matchInfo) this.matchInfo.style.display = "none";
-    if (this.verifiedBadge) this.verifiedBadge.style.display = "none";
-
-    // --- Reset state variables ---
-    this.userImageSrc = null;
-    this.shareableBlob = null;
-
-    // --- Clear collage preview if open ---
-    if (this.shareModal) this.shareModal.style.display = "none";
-    if (this.collageCanvas) {
-        const ctx = this.collageCanvas.getContext("2d");
-        ctx.clearRect(0, 0, this.collageCanvas.width, this.collageCanvas.height);
-    }
-
-    // --- Reset roast message text ---
-    if (this.roastMessage) this.roastMessage.textContent = "";
-
-    // --- Scroll back to the top (upload section) ---
-    const uploadArea = document.getElementById("uploadArea");
-    if (uploadArea) {
-        uploadArea.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-
-    // --- Optional: reinitialize particle header (optional aesthetic reset) ---
-    if (this.headerCanvas && this.headerCtx) {
-        this.particleState.particles = [];
-        this.createTextImage();
-        this.createInitialParticles();
-    }
-}
-
-
-
-    async resizeAndProcessImage(file) {
-        this.showLoading(); 
-        try {
-            const resizedBlob = await this.resizeImage( file, this.MAX_IMAGE_WIDTH, this.IMAGE_QUALITY);
-            this.processImage(resizedBlob, file.name);
-        } catch (error) {
-            console.error('Image resize error:', error);
-            this.showSystemError('Could not resize the image. Please try a smaller file.');
+    clearImage() {
+        console.log("🔄 Resetting PhotoCOPY to initial state...");
+    
+        // --- Stop any running animations or loaders ---
+        this.stopImageCycler();
+    
+        // --- Hide preview image and reset upload area ---
+        this.previewImage.src = "";
+        this.previewImage.style.display = "none";
+        this.previewImage.style.border = "none";
+    
+        // --- Reset placeholder and clear button ---
+        this.uploadPlaceholder.style.display = "flex";
+        this.clearBtn.style.display = "none";
+        this.fileInput.value = "";
+    
+        // --- Reset camera stream if active ---
+        if (this.stream) {
+            this.stream.getTracks().forEach(track => track.stop());
+            this.stream = null;
+        }
+    
+        // --- Hide results and loading sections ---
+        if (this.resultsPlaceholder) this.resultsPlaceholder.style.display = "flex";
+        if (this.resultsDisplay) this.resultsDisplay.style.display = "none";
+        if (this.loadingState) this.loadingState.style.display = "none";
+        if (this.resultsActions) this.resultsActions.style.display = "none";
+        if (this.roastContainer) this.roastContainer.style.display = "none";
+        if (this.matchInfo) this.matchInfo.style.display = "none";
+        if (this.verifiedBadge) this.verifiedBadge.style.display = "none";
+    
+        // --- Reset state variables ---
+        this.userImageSrc = null;
+        this.shareableBlob = null;
+    
+        // --- Clear collage preview if open ---
+        if (this.shareModal) this.shareModal.style.display = "none";
+        if (this.collageCanvas) {
+            const ctx = this.collageCanvas.getContext("2d");
+            ctx.clearRect(0, 0, this.collageCanvas.width, this.collageCanvas.height);
+        }
+    
+        // --- Reset roast message text ---
+        if (this.roastMessage) this.roastMessage.textContent = "";
+    
+        // --- Scroll back to the top (upload section) ---
+        const uploadArea = document.getElementById("uploadArea");
+        if (uploadArea) {
+            uploadArea.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+    
+        // --- Optional: reinitialize particle header (optional aesthetic reset) ---
+        if (this.headerCanvas && this.headerCtx) {
+            this.particleState.particles = [];
+            this.createTextImage();
+            this.createInitialParticles();
         }
     }
+
+
+    // ✅ --- MODIFIED: Handles delay and orchestrates processing ---
+    async resizeAndProcessImage(file) {
+        this.showLoading();
+        
+        // Create the two promises
+        const delayPromise = new Promise(resolve => setTimeout(resolve, 3000)); // 3-second minimum delay
+        
+        const processingPromise = (async () => {
+            try {
+                const resizedBlob = await this.resizeImage(file, this.MAX_IMAGE_WIDTH, this.IMAGE_QUALITY);
+                return await this.processImage(resizedBlob, file.name); // Returns data or error object
+            } catch (error) {
+                console.error('Image resize error:', error);
+                return { error: 'Could not resize the image. Please try a smaller file.', isSystemError: true };
+            }
+        })();
+
+        // Wait for both the delay AND the processing to finish
+        const [, processResult] = await Promise.all([delayPromise, processingPromise]);
+
+        // Now, handle the result *after* the delay
+        if (processResult.isSystemError) {
+            this.showSystemError(processResult.error);
+        } else if (processResult.success) {
+            this.displayResults(processResult);
+        } else {
+            this.displayAppError(processResult.error || 'An unknown server error occurred.');
+        }
+    }
+
     resizeImage(fileOrBlob, maxWidth, quality) {
         return new Promise((resolve, reject) => {
             const img = new Image();
@@ -274,31 +279,33 @@ clearImage() {
             img.src = URL.createObjectURL(fileOrBlob);
         });
     }
+
+    // ✅ --- MODIFIED: Now returns data/error instead of calling UI functions ---
     async processImage(imageBlob, originalFilename) {
         if (!imageBlob) {
-            this.showSystemError("Something went wrong. No file to process.");
-            return;
+            return { error: "Something went wrong. No file to process.", isSystemError: true };
         }
+
         const formData = new FormData();
         formData.append('file', imageBlob, originalFilename);
+
         try {
             const response = await fetch('/find-match', { method: 'POST', body: formData });
+
             if (!response.ok) {
                 const errorData = await response.json().catch(() => ({ error: 'An unknown server error occurred.' }));
-                this.displayAppError(errorData.error); 
-                return; 
+                return { success: false, error: errorData.error }; // App error
             }
+            
             const data = await response.json();
-            if (data.success) { 
-                this.displayResults(data); 
-            } else { 
-                this.displayAppError(data.error || 'The server reported an issue.');
-            }
+            return data; // This will have { success: true, ... } or { success: false, error: ... }
+
         } catch (error) {
             console.error("Fetch Error:", error);
-            this.showSystemError('Cannot connect to the AI server. Please try again.');
+            return { error: 'Cannot connect to the AI server. Please try again.', isSystemError: true };
         }
     }
+
     showLoading() {
         this.resultsPlaceholder.style.display = 'none';
         this.resultsDisplay.style.display = 'none';
@@ -309,11 +316,11 @@ clearImage() {
     }
 
     scrollToResults() {
-    const target = document.getElementById('resultsContent');
-    if (target) {
-        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        const target = document.getElementById('resultsContent');
+        if (target) {
+            target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
     }
-}
 
     displayResults(data) {
         this.stopImageCycler(); 
@@ -342,6 +349,7 @@ clearImage() {
         this.resultsActions.style.display = 'flex';
         this.userImageSrc = this.previewImage.src;
     }
+    
     startImageCycler() {
         this.stopImageCycler(); 
         if (!this.loadingImageCycler) return;
@@ -352,12 +360,14 @@ clearImage() {
         setRandomImage(); 
         this.imageCycleInterval = setInterval(setRandomImage, 60); 
     }
+    
     stopImageCycler() {
         if (this.imageCycleInterval) {
             clearInterval(this.imageCycleInterval);
             this.imageCycleInterval = null;
         }
     }
+    
     async showSharePreview() {
         if (!this.userImageSrc || !this.matchedImage.src) {
             this.showSystemError("Missing images for collage.");
@@ -378,6 +388,7 @@ clearImage() {
             this.showSystemError("Failed to create share preview.");
         }
     }
+    
     loadImage(src) {
         return new Promise((resolve, reject) => {
             const img = new Image();
@@ -387,6 +398,7 @@ clearImage() {
             img.src = src;
         });
     }
+    
     wrapText(context, text, x, y, maxWidth, lineHeight) {
         const words = text.split(' '); let line = '';
         for(let n = 0; n < words.length; n++) {
@@ -400,102 +412,103 @@ clearImage() {
         }
         context.fillText(line, x, y);
     }
-async createCollageCanvas() {
-    const canvas = this.collageCanvas;
-    const ctx = canvas.getContext('2d');
-
-    const C_WIDTH = 750;
-    const C_HEIGHT = 520;
-    canvas.width = C_WIDTH;
-    canvas.height = C_HEIGHT;
-
-    // Load both images
-    const [userImg, matchedImg] = await Promise.all([
-        this.loadImage(this.userImageSrc),
-        this.loadImage(this.matchedImage.src)
-    ]);
-
-    // --- Step 1: Background - scribbled ruled paper ---
-    ctx.fillStyle = "#fdfaf4"; // warm paper tone
-    ctx.fillRect(0, 0, C_WIDTH, C_HEIGHT);
-
-    // Ruled lines
-    ctx.strokeStyle = "rgba(0, 0, 0, 0.05)";
-    ctx.lineWidth = 1;
-    const lineSpacing = 24;
-    for (let y = 0; y < C_HEIGHT; y += lineSpacing) {
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(C_WIDTH, y);
-        ctx.stroke();
-    }
-
-    // Red margin line
-    ctx.strokeStyle = "rgba(255, 0, 0, 0.15)";
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(70, 0);
-    ctx.lineTo(70, C_HEIGHT);
-    ctx.stroke();
-
-    // Doodles / scribbles
-    ctx.strokeStyle = "rgba(0, 0, 0, 0.07)";
-    for (let i = 0; i < 30; i++) {
-        const x = Math.random() * C_WIDTH;
-        const y = Math.random() * C_HEIGHT;
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        for (let j = 0; j < 4; j++) {
-            ctx.lineTo(x + Math.random() * 25 - 12, y + Math.random() * 25 - 12);
+    
+    async createCollageCanvas() {
+        const canvas = this.collageCanvas;
+        const ctx = canvas.getContext('2d');
+    
+        const C_WIDTH = 750;
+        const C_HEIGHT = 520;
+        canvas.width = C_WIDTH;
+        canvas.height = C_HEIGHT;
+    
+        // Load both images
+        const [userImg, matchedImg] = await Promise.all([
+            this.loadImage(this.userImageSrc),
+            this.loadImage(this.matchedImage.src)
+        ]);
+    
+        // --- Step 1: Background - scribbled ruled paper ---
+        ctx.fillStyle = "#fdfaf4"; // warm paper tone
+        ctx.fillRect(0, 0, C_WIDTH, C_HEIGHT);
+    
+        // Ruled lines
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.05)";
+        ctx.lineWidth = 1;
+        const lineSpacing = 24;
+        for (let y = 0; y < C_HEIGHT; y += lineSpacing) {
+            ctx.beginPath();
+            ctx.moveTo(0, y);
+            ctx.lineTo(C_WIDTH, y);
+            ctx.stroke();
         }
+    
+        // Red margin line
+        ctx.strokeStyle = "rgba(255, 0, 0, 0.15)";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(70, 0);
+        ctx.lineTo(70, C_HEIGHT);
         ctx.stroke();
+    
+        // Doodles / scribbles
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.07)";
+        for (let i = 0; i < 30; i++) {
+            const x = Math.random() * C_WIDTH;
+            const y = Math.random() * C_HEIGHT;
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            for (let j = 0; j < 4; j++) {
+                ctx.lineTo(x + Math.random() * 25 - 12, y + Math.random() * 25 - 12);
+            }
+            ctx.stroke();
+        }
+    
+        // --- Step 2: Polaroid-style frames ---
+        function drawPolaroid(image, x, y, w, h, rotationDeg = 0) {
+            const rads = rotationDeg * Math.PI / 180;
+            const framePad = 10;
+            const bottomPad = 35;
+            const totalW = w + framePad * 2;
+            const totalH = h + framePad + bottomPad;
+    
+            ctx.save();
+            ctx.translate(x + totalW / 2, y + totalH / 2);
+            ctx.rotate(rads);
+    
+            // Draw shadow
+            ctx.shadowColor = "rgba(0, 0, 0, 0.15)";
+            ctx.shadowBlur = 10;
+            ctx.shadowOffsetY = 4;
+    
+            // White polaroid frame
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(-totalW / 2, -totalH / 2, totalW, totalH);
+    
+            // Reset shadow for photo content
+            ctx.shadowColor = "transparent";
+    
+            // Draw image inside frame
+            ctx.drawImage(image, -w / 2, -h / 2 - (bottomPad / 4), w, h);
+    
+            ctx.restore();
+        }
+    
+        const photoW = 260;
+        const photoH = 220;
+    
+        drawPolaroid(userImg, 150, 120, photoW, photoH, -5);  // left photo tilted left
+        drawPolaroid(matchedImg, 420, 120, photoW, photoH, 5); // right photo tilted right
+    
+        // --- Step 3: Branding ---
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#000000";
+        ctx.font = "bold 42px 'Consolas', monospace";
+        ctx.fillText("PhotoCOPY", C_WIDTH / 2, C_HEIGHT - 45);
+    
+        ctx.font = "16px 'Consolas', monospace";
+        ctx.fillText("https://photocopy-ln31.onrender.com", C_WIDTH / 2, C_HEIGHT - 20);
     }
-
-    // --- Step 2: Polaroid-style frames ---
-    function drawPolaroid(image, x, y, w, h, rotationDeg = 0) {
-        const rads = rotationDeg * Math.PI / 180;
-        const framePad = 10;
-        const bottomPad = 35;
-        const totalW = w + framePad * 2;
-        const totalH = h + framePad + bottomPad;
-
-        ctx.save();
-        ctx.translate(x + totalW / 2, y + totalH / 2);
-        ctx.rotate(rads);
-
-        // Draw shadow
-        ctx.shadowColor = "rgba(0, 0, 0, 0.15)";
-        ctx.shadowBlur = 10;
-        ctx.shadowOffsetY = 4;
-
-        // White polaroid frame
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(-totalW / 2, -totalH / 2, totalW, totalH);
-
-        // Reset shadow for photo content
-        ctx.shadowColor = "transparent";
-
-        // Draw image inside frame
-        ctx.drawImage(image, -w / 2, -h / 2 - (bottomPad / 4), w, h);
-
-        ctx.restore();
-    }
-
-    const photoW = 260;
-    const photoH = 220;
-
-    drawPolaroid(userImg, 150, 120, photoW, photoH, -5);  // left photo tilted left
-    drawPolaroid(matchedImg, 420, 120, photoW, photoH, 5); // right photo tilted right
-
-    // --- Step 3: Branding ---
-    ctx.textAlign = "center";
-    ctx.fillStyle = "#000000";
-    ctx.font = "bold 42px 'Consolas', monospace";
-    ctx.fillText("PhotoCOPY", C_WIDTH / 2, C_HEIGHT - 45);
-
-    ctx.font = "16px 'Consolas', monospace";
-    ctx.fillText("https://photocopy-ln31.onrender.com", C_WIDTH / 2, C_HEIGHT - 20);
-}
 
     async shareNow() {
         if (!this.shareableBlob) { this.showSystemError("No collage to share."); return; }
@@ -516,6 +529,7 @@ async createCollageCanvas() {
             alert("Sharing isn't supported on this browser. Use the Download button instead!");
         }
     }
+    
     downloadImage() {   
         if (!this.shareableBlob) { this.showSystemError("No collage to download."); return; }
         const url = URL.createObjectURL(this.shareableBlob);
@@ -523,14 +537,17 @@ async createCollageCanvas() {
         a.download = 'my_photocopy_match.jpg'; document.body.appendChild(a);
         a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
     }
+    
     cancelShare() {
         this.shareModal.style.display = 'none'; this.shareableBlob = null;
         const ctx = this.collageCanvas.getContext('2d');
         ctx.clearRect(0, 0, this.collageCanvas.width, this.collageCanvas.height);
     }
+    
     resetApplication() {
         this.clearImage();
     }
+    
     displayAppError(message) {
         this.stopImageCycler();
         this.loadingState.style.display = 'none';
@@ -540,11 +557,22 @@ async createCollageCanvas() {
         this.resultsDisplay.style.display = 'block';
         this.resultsActions.style.display = 'flex';
     }
+    
     showSystemError(message) {
         this.stopImageCycler();
         this.resetResults();
         alert(`Oops! Something went wrong:\n\n${message}`);
     }
+
+    // ✅ --- ADDED: resetResults helper function ---
+    resetResults() {
+        this.loadingState.style.display = 'none';
+        this.resultsDisplay.style.display = 'none';
+        this.resultsPlaceholder.style.display = 'flex';
+        this.resultsActions.style.display = 'none';
+        this.roastContainer.style.display = 'none';
+    }
+
     async startCamera() {
         try {
             this.stream = await navigator.mediaDevices.getUserMedia({ video: true });
@@ -555,10 +583,12 @@ async createCollageCanvas() {
             this.showSystemError("Could not access camera. Please check your browser permissions.");
         }
     }
+    
     stopCamera() {
         if (this.stream) { this.stream.getTracks().forEach(track => track.stop()); }
         this.stream = null; this.cameraModal.style.display = 'none';
     }
+    
     snapPhoto() {
         const context = this.snapshotCanvas.getContext('2d');
         this.snapshotCanvas.width = this.webcamVideo.videoWidth;
@@ -572,7 +602,7 @@ async createCollageCanvas() {
                 type: 'image/jpeg', lastModified: Date.now()
             });
             this.handleFile(snapshotFile);
-this.scrollToResults(); // ✅ auto-scroll for camera captures too
+            this.scrollToResults(); // ✅ auto-scroll for camera captures too
 
         }, 'image/jpeg', this.IMAGE_QUALITY);
     }

@@ -139,31 +139,24 @@
             </div>
         </main>
 
-        <!-- ✅ Updated Footer with Buy Me a Coffee -->
-  
-       <footer class="footer">
-  <a 
-    href="https://buymeacoffee.com/murugnn9d" 
-    target="_blank" 
-    rel="noopener noreferrer"
-    class="coffee-btn-icon"
-  >
-    <img 
-      src="{{ url_for('static', filename='buymeacoffee.png') }}" 
-      alt="Buy Me a Coffee"
-      class="coffee-logo"
-    >
-  </a>
-
-  <p>&copy; 2025 PhotoCOPY. Powered by Team WithoutCHAYA.</p>
-</footer>
-
-
-
-
+        <footer class="footer">
+          <a 
+            href="https://buymeacoffee.com/murugnn9d" 
+            target="_blank" 
+            rel="noopener noreferrer"
+            class="coffee-btn-icon"
+          >
+            <img 
+              src="{{ url_for('static', filename='buymeacoffee.png') }}" 
+              alt="Buy Me a Coffee"
+              class="coffee-logo"
+            >
+          </a>
+        
+          <p>&copy; 2025 PhotoCOPY. Powered by Team WithoutCHAYA.</p>
+        </footer>
     </div>
     
-    <!-- Existing Modals -->
     <div class="camera-modal" id="cameraModal">
         <div class="camera-content">
             <video id="webcamVideo" autoplay playsinline></video>
@@ -196,11 +189,7 @@
         </div>
     </div>
 
-    <!-- Scripts -->
     <script src="{{ url_for('static', filename='main.js') }}?v=2.2"></script> 
-    <script type="module" src="{{ url_for('static', filename='particle-header.js') }}"></script>
-
-    <!-- Floating Version Tag -->
     <div id="versionTag">V2</div>
     <script>
     document.addEventListener('DOMContentLoaded', () => {
@@ -280,37 +269,5 @@
     });
     </script>
 
-    <!-- Buy Me a Coffee Button Styles -->
-    <style>
-    .coffee-btn {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        gap: 0.4em;
-        background: #ffdd00;
-        color: #000;
-        font-weight: 600;
-        text-decoration: none;
-        border-radius: 40px;
-        padding: 0.6em 1.2em;
-        margin-top: 0.6rem;
-        box-shadow: 0 4px 6px rgba(0,0,0,0.1);
-        transition: all 0.25s ease;
-    }
-    .coffee-btn:hover {
-        background: #ffe34f;
-        transform: translateY(-2px);
-        box-shadow: 0 6px 10px rgba(0,0,0,0.15);
-    }
-    .footer {
-        text-align: center;
-        padding: 2rem 0;
-        font-family: 'Inter', sans-serif;
-        color: #333;
-        border-top: 1px solid rgba(0,0,0,0.05);
-    }
-    </style>
-
-    
-</body>
+    </body>
 </html>

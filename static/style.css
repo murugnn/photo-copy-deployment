@@ -42,16 +42,18 @@ body {
     line-height: 1.6;
     background: var(--background-primary); 
     color: var(--text-primary);
-    min-height: 100vh;
+    /* ✅ REMOVED: min-height: 100vh; (This was the cause of the scroll issue) */
     font-size: 16px;
     position: relative;
+    -webkit-overflow-scrolling: touch; /* Smooth scrolling on iOS */
+    overflow-x: hidden; /* Prevent horizontal scroll */
 }
 
 .container {
     max-width: 1400px;
     margin: 0 auto;
     padding: 0 24px;
-    min-height: 100vh;
+    min-height: 100vh; /* This is correct, it makes the container at least 100vh */
     display: flex;
     flex-direction: column;
     position: relative;
@@ -98,7 +100,7 @@ body {
 
 /* Main Content */
 .main-content {
-    flex: 1;
+    flex: 1; /* This makes the main content push the footer down */
     padding-bottom: 48px;
 }
 
@@ -121,7 +123,7 @@ body {
     border: 2px solid var(--border-color);
     transition: var(--transition);
     position: relative;
-    overflow: hidden;
+    overflow: hidden; /* This is fine, it's for the glow */
 }
 
 /* Card hover glow */
@@ -510,6 +512,18 @@ body {
     color: var(--text-muted);
     font-size: 0.875rem;
     backdrop-filter: blur(10px);
+    
+    /* ✅ Added styles from inline block */
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+.footer p {
+  margin: 0;
+  font-size: 0.95rem;
+  opacity: 0.8;
 }
 
 /* Responsive Design */
@@ -665,6 +679,7 @@ body {
     background: #000;
 }
 
+/* ✅ Added styles from inline block */
 .coffee-btn {
   display: inline-flex;
   align-items: center;
@@ -686,18 +701,6 @@ body {
   box-shadow: 0 6px 10px rgba(0,0,0,0.15);
 }
 
-.footer {
-  text-align: center;
-  padding: 2rem 0 1.5rem;
-  font-family: 'Inter', sans-serif;
-  color: #333;
-  border-top: 1px solid rgba(0,0,0,0.05);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.6rem;
-}
-
 .coffee-btn-icon {
   display: inline-block;
   transition: transform 0.2s ease, filter 0.2s ease;
@@ -712,56 +715,4 @@ body {
   width: 52px;   /* adjust this to make it larger/smaller */
   height: auto;
   display: block;
-}
-
-.footer p {
-  margin: 0;
-  font-size: 0.95rem;
-  opacity: 0.8;
-}
-
-html, body {
-    height: auto !important;
-    overflow-y: auto !important;
-    overflow-x: hidden !important;
-    -webkit-overflow-scrolling: touch;
-    scroll-behavior: smooth;
-}
-
-/* Allow main container to flow naturally */
-.container {
-    display: block !important;
-    height: auto !important;
-    min-height: 100vh;
-    overflow: visible !important;
-}
-
-/* Allow the main grid to expand */
-.main-content,
-.app-grid,
-.results-section,
-.upload-section {
-    height: auto !important;
-    overflow: visible !important;
-}
-
-/* Prevent clipping caused by flex/grid constraints */
-.results-card,
-.upload-card {
-    overflow: visible !important;
-}
-
-/* Specifically for mobile phones */
-@media (max-width: 768px) {
-    .container,
-    .main-content,
-    .app-grid {
-        display: block !important;
-        height: auto !important;
-        overflow: visible !important;
-    }
-
-    body {
-        padding-bottom: 100px; /* small buffer for scrolling */
-    }
 }
