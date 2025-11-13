@@ -57,7 +57,7 @@ def get_ai_analysis(user_gender):
             messages=[
                 {
                     "role": "system",
-                    "content": f"You are a playful, upbeat AI face analyst. A {user_gender} just found their doppelgänger—give a fun, positive 2–3 sentence reaction without using numbers or scores."
+                    "content": f"You are a playful, upbeat AI face analyst. A {user_gender} just found their doppelgänger—give a fun, positive 1 sentence reaction with less than 12 words and without using numbers or scores."
 
                 },
                 {
@@ -96,7 +96,6 @@ def find_best_match(user_image_path):
     if not os.path.exists(ENCODINGS_FILE):
         return None, None, None, "Face encodings file not found."
 
-    # ------- Load database encodings -------
     try:
         known_map = np.load(ENCODINGS_FILE, allow_pickle=True).item()
     except Exception as e:
@@ -108,7 +107,6 @@ def find_best_match(user_image_path):
     known_filenames = list(known_map.keys())
     known_encodings = list(known_map.values())
 
-    # ------- Load user image -------
     image = face_recognition.load_image_file(user_image_path)
     face_locations = face_recognition.face_locations(image)
     if not face_locations:
@@ -116,13 +114,10 @@ def find_best_match(user_image_path):
 
     user_encoding = face_recognition.face_encodings(image, face_locations)[0]
 
-    # Correct gender function
     user_gender = get_gender(user_image_path, face_locations[0])
 
-    # ------- Compute distances -------
     distances = face_recognition.face_distance(known_encodings, user_encoding)
 
-    # ------- Take Top-N close matches -------
     N = 5
     sorted_indices = np.argsort(distances)[:N]
 
@@ -132,7 +127,6 @@ def find_best_match(user_image_path):
         filename = known_filenames[idx]
         dist = float(distances[idx])
 
-        # Gender from filename (optional)
         lower = filename.lower()
         db_gender = "Unknown"
         if "male" in lower:
@@ -140,7 +134,6 @@ def find_best_match(user_image_path):
         elif "female" in lower:
             db_gender = "Female"
 
-        # Gender mismatch penalty
         penalty = 0.0
         if user_gender != "Unknown" and db_gender != "Unknown" and user_gender != db_gender:
             penalty = 0.15
@@ -148,15 +141,12 @@ def find_best_match(user_image_path):
         score = dist + penalty
         candidate_scores.append((score, dist, filename, db_gender))
 
-    # ------- Choose best candidate -------
     best_score, best_distance, best_file, best_gender = min(candidate_scores, key=lambda x: x[0])
 
-    # Hard acceptance threshold
     HARD_THRESHOLD = 0.60
     if best_distance > HARD_THRESHOLD:
         return None, None, None, "No strong match found."
 
-    # Prefer db gender if available
     final_gender = user_gender
     if best_gender != "Unknown":
         final_gender = best_gender
@@ -210,4 +200,4 @@ def find_match_endpoint():
         })
 
 if __name__ == '__main__':
-    app.run(debug=True, host='0.0.0.0', port=3000)
+    app.run(debug=True, host='0.0.0.0', port=5000)

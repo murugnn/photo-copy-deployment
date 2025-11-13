@@ -3,7 +3,6 @@ class MovieSelfieMatcher {
         this.initializeElements();
         this.bindEvents();
         
-        // --- PARTICLE ANIMATION STATE ---
         this.particleState = {
           particles: [],
           textImageData: null,
@@ -12,9 +11,7 @@ class MovieSelfieMatcher {
           isMobile: false,
           animationFrameId: null,
         };
-        // Bind the animate function to the class context
         this.animate = this.animate.bind(this);
-        // --- END PARTICLE STATE ---
         
         this.setupDragAndDrop();
         this.initParticleHeader(); // Start the header animation
@@ -25,7 +22,6 @@ class MovieSelfieMatcher {
         this.userImageSrc = null; 
         this.shareableBlob = null; 
         
-        // --- All counter/ASCII logic removed ---
     }
 
     initializeElements() {
@@ -154,23 +150,18 @@ class MovieSelfieMatcher {
     clearImage() {
         console.log("🔄 Resetting PhotoCOPY to initial state...");
     
-        // --- Hide preview image and reset upload area ---
         this.previewImage.src = "";
         this.previewImage.style.display = "none";
         this.previewImage.style.border = "none";
     
-        // --- Reset placeholder and clear button ---
         this.uploadPlaceholder.style.display = "flex";
         this.clearBtn.style.display = "none";
         this.fileInput.value = "";
     
-        // --- Reset camera stream if active ---
         if (this.stream) {
             this.stream.getTracks().forEach(track => track.stop());
             this.stream = null;
         }
-    
-        // --- Hide results and loading sections ---
         if (this.resultsPlaceholder) this.resultsPlaceholder.style.display = "flex";
         if (this.resultsDisplay) this.resultsDisplay.style.display = "none";
         if (this.loadingState) this.loadingState.style.display = "none";
@@ -179,7 +170,6 @@ class MovieSelfieMatcher {
         if (this.matchInfo) this.matchInfo.style.display = "none";
         if (this.verifiedBadge) this.verifiedBadge.style.display = "none";
 
-        // --- NEW: Reset image for next reveal ---
         if (this.matchedImage) {
             this.matchedImage.classList.remove('reveal');
         }
@@ -309,47 +299,34 @@ class MovieSelfieMatcher {
     displayResults(data) {
         this.loadingState.style.display = 'none';
         
-        // Hide extra sections first
         this.matchDetails.style.display = 'none';
         this.matchInfo.style.display = 'flex';
 
-        // 1. Set matched image
         this.matchedImage.src = data.matched_image_url;
 
-        // Reset reveal animation
         this.matchedImage.classList.remove('reveal');
         setTimeout(() => {
             this.matchedImage.classList.add('reveal');
         }, 50);
 
-        // 2. Roast message (if exists)
         if (data.roast_message) {
             this.roastMessage.textContent = data.roast_message;
             this.roastContainer.style.display = 'block';
         }
 
-        // 3. NEW — SMART PERCENTAGE CALCULATION (FIXED)
         if (data.match_score) {
             const s = data.match_score;
             let percent = 0;
 
-            // --- FIX 1: Handle 100% for a perfect match ---
             if (s === 0.0) {
                 percent = 100;
             } else {
-                // (A) Normalize score → 0 to 1 range
-                const minScore = 0.35;  // Best possible lookalike
-                const maxScore = 0.55;  // Worst acceptable match (from your app.py)
+                const minScore = 0.00;  
+                const maxScore = 0.55;  
                 
-                // --- FIX 2: Inverted normalization formula ---
-                // Now, a good score (0.35) maps to 1, and a bad score (0.55) maps to 0.
                 const normalized = Math.min(1, Math.max(0, (maxScore - s) / (maxScore - minScore)));
 
-                // (B) Apply logistic curve for natural AI-feeling scaling
                 const curved = 1 / (1 + Math.exp(-8 * (normalized - 0.5)));
-
-                // (C) Convert to display percent (50% → 99%)
-                // We cap at 99% so only a 0.0 score gets 100%
                 const percentRaw = 50 + curved * 49; // 50 + (curved * 49) = max 99%
                 percent = Math.round(percentRaw);
             }
@@ -426,7 +403,6 @@ class MovieSelfieMatcher {
             this.loadImage(this.matchedImage.src)
         ]);
     
-        // --- Step 1: Background - scribbled ruled paper ---
         ctx.fillStyle = "#fdfaf4"; // warm paper tone
         ctx.fillRect(0, 0, C_WIDTH, C_HEIGHT);
     
@@ -441,7 +417,6 @@ class MovieSelfieMatcher {
             ctx.stroke();
         }
     
-        // Red margin line
         ctx.strokeStyle = "rgba(255, 0, 0, 0.15)";
         ctx.lineWidth = 1.2;
         ctx.beginPath();
@@ -449,7 +424,6 @@ class MovieSelfieMatcher {
         ctx.lineTo(70, C_HEIGHT);
         ctx.stroke();
     
-        // Doodles / scribbles
         ctx.strokeStyle = "rgba(0, 0, 0, 0.07)";
         for (let i = 0; i < 30; i++) {
             const x = Math.random() * C_WIDTH;
@@ -462,7 +436,6 @@ class MovieSelfieMatcher {
             ctx.stroke();
         }
     
-        // --- Step 2: Polaroid-style frames ---
         function drawPolaroid(image, x, y, w, h, rotationDeg = 0) {
             const rads = rotationDeg * Math.PI / 180;
             const framePad = 10;
@@ -486,7 +459,6 @@ class MovieSelfieMatcher {
             // Reset shadow for photo content
             ctx.shadowColor = "transparent";
     
-            // Draw image inside frame
             ctx.drawImage(image, -w / 2, -h / 2 - (bottomPad / 4), w, h);
     
             ctx.restore();
@@ -495,10 +467,9 @@ class MovieSelfieMatcher {
         const photoW = 260;
         const photoH = 220;
     
-        drawPolaroid(userImg, 150, 120, photoW, photoH, -5);  // left photo tilted left
-        drawPolaroid(matchedImg, 420, 120, photoW, photoH, 5); // right photo tilted right
+        drawPolaroid(userImg, 150, 120, photoW, photoH, -5); 
+        drawPolaroid(matchedImg, 420, 120, photoW, photoH, 5); 
     
-        // --- Step 3: Branding ---
         ctx.textAlign = "center";
         ctx.fillStyle = "#000000";
         ctx.font = "bold 42px 'Consolas', monospace";
@@ -601,11 +572,6 @@ class MovieSelfieMatcher {
 
         }, 'image/jpeg', this.IMAGE_QUALITY);
     }
-    // --- END OF YOUR APP LOGIC ---
-
-
-    // --- ALL PARTICLE ANIMATION FUNCTIONS ---
-    
     initParticleHeader() {
         if (!this.headerCanvas) return;
         this.updateCanvasSize();
@@ -645,11 +611,9 @@ class MovieSelfieMatcher {
         
         const startX = (canvas.width / 2) - (textWidth / 2);
 
-        // 1. Draw "Photo" in White
         ctx.fillStyle = "white";
         ctx.fillText(photoText, startX + (photoWidth / 2), canvas.height / 2);
 
-        // 2. Draw "COPY" in Teal
         ctx.fillStyle = "#00E6AE"; 
         ctx.fillText(copyText, startX + photoWidth + (copyWidth / 2), canvas.height / 2);
 
@@ -755,7 +719,6 @@ class MovieSelfieMatcher {
     }
     handleTouchMove(e) {
         if (e.touches.length > 0) {
-            // e.preventDefault(); // This line is GONE
             this.particleState.mousePosition = {
                 x: e.touches[0].clientX,
                 y: e.touches[0].clientY,
@@ -778,10 +741,8 @@ class MovieSelfieMatcher {
         this.particleState.particles = [];
         this.createInitialParticles();
     }
-    // --- END OF NEW PARTICLE FUNCTIONS ---
 }
 
-// This line is the same. It starts the whole app.
 document.addEventListener('DOMContentLoaded', () => {
     new MovieSelfieMatcher();
 });

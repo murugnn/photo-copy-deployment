@@ -16,10 +16,8 @@
     <source src="{{ url_for('static', filename='background.mp4') }}" type="video/mp4">
 </video>
 
-    <!-- This container is the flex-column parent -->
     <div class="container">
         
-        <!-- Child 1: Header -->
         <header class="header">
             <div class="header-content">
                 <h1 class="title">
@@ -28,8 +26,6 @@
                 <p class="subtitle">Unlock your useless twin—because why not?</p>
             </div>
         </header>
-
-        <!-- Child 2: Main Content (this one has flex: 1 to grow) -->
         <main class="main-content">
             <div class="app-grid">
                 <div class="upload-section">
@@ -118,11 +114,8 @@
                                     <p class="roast-message" id="roastMessage"></p>
                                 </div>
                             </div>
-
-                            <!-- This is the clean loading animation -->
                             <div class="loading-state" id="loadingState" style="display: none;">
                                 <div class="match-finder-animation">
-                                    <!-- The inner circle is created by CSS -->
                                 </div>
                                 <p class="loading-text">Analyzing your image...</p>
                                 <p class="loading-subtext">Searching faces for your twin...</p>
@@ -148,7 +141,6 @@
             </div>
         </main>
 
-        <!-- Child 3: Footer -->
        <footer class="footer">
           <a 
             href="https://buymeacoffee.com/murugnn9d" 
@@ -166,9 +158,7 @@
           <p>&copy; 2025 PhotoCOPY. Powered by Team WithoutCHAYA.</p>
         </footer>
         
-    </div> <!-- End of .container -->
-    
-    <!-- Modals go outside the main container -->
+    </div> 
     <div class="camera-modal" id="cameraModal">
         <div class="camera-content">
             <video id="webcamVideo" autoplay playsinline></video>
@@ -201,10 +191,8 @@
         </div>
     </div>
 
-    <!-- Scripts -->
     <script src="{{ url_for('static', filename='main.js') }}?v=3.0"></script> 
 
-    <!-- Floating Version Tag -->
     <div id="versionTag">V2</div>
 
    <script>
@@ -215,7 +203,6 @@ document.addEventListener("DOMContentLoaded", () => {
     let offsetX = 0, offsetY = 0;
     let lastTap = 0;
 
-    /* Snap to nearest side */
     function snapToSide() {
         const rect = tag.getBoundingClientRect();
         const midpoint = window.innerWidth / 2;
@@ -229,21 +216,18 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
-    /* Circle back */
     function collapse() {
         tag.classList.remove("expanded");
         tag.textContent = "V2";
         snapToSide();
     }
 
-    /* Expand into textbox */
     function expand() {
         tag.classList.add("expanded");
         tag.textContent = "Version 2.0";
         snapToSide();
     }
 
-    /* Move tag */
     function moveAt(x, y) {
         const newX = Math.max(0, Math.min(x - offsetX, window.innerWidth - tag.offsetWidth));
         const newY = Math.max(0, Math.min(y - offsetY, window.innerHeight - tag.offsetHeight));
@@ -254,9 +238,6 @@ document.addEventListener("DOMContentLoaded", () => {
         tag.style.bottom = "auto";
     }
 
-    /* -----------------------------
-       DOUBLE TAP / DOUBLE CLICK
-    ------------------------------ */
     tag.addEventListener("click", () => {
         const now = Date.now();
         if (now - lastTap < 300) {
@@ -265,10 +246,6 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         lastTap = now;
     });
-
-    /* -----------------------------
-       DRAG — MOUSE
-    ------------------------------ */
     tag.addEventListener("mousedown", (e) => {
         if (tag.classList.contains("expanded")) return;
 
@@ -291,13 +268,10 @@ document.addEventListener("DOMContentLoaded", () => {
         isDragging = false;
 
         tag.style.cursor = "grab";
-        tag.style.transition = ""; // restore animations
+        tag.style.transition = ""; 
         snapToSide();
     });
 
-    /* -----------------------------
-       DRAG — TOUCH
-    ------------------------------ */
     tag.addEventListener("touchstart", (e) => {
         if (tag.classList.contains("expanded")) return;
 
