@@ -57,7 +57,8 @@ def get_ai_analysis(user_gender):
             messages=[
                 {
                     "role": "system",
-                    "content": f"You are a friendly and enthusiastic AI Face Analyst. A {user_gender} just got a match with their doppelgänger. Write a 2-3 sentence positive and fun analysis of their result. Be encouraging and don't be too technical. DO NOT mention any scores, numbers, or percentages."
+                    "content": f"You are a playful, upbeat AI face analyst. A {user_gender} just found their doppelgänger—give a fun, positive 2–3 sentence reaction without using numbers or scores."
+
                 },
                 {
                     "role": "user",
@@ -91,84 +92,76 @@ def get_gender(image_path, face_location):
         print(f"Error during gender detection: {e}")
         return "Unknown"
 
-
 def find_best_match(user_image_path):
-    """
-    Finds the best gender-correct match and returns its filename,
-    the user's gender, and the match distance.
-    """
-    TOLERANCE_THRESHOLD = 0.55
-    SEARCH_DEPTH = 10 
-
     if not os.path.exists(ENCODINGS_FILE):
-        return None, None, None, "Error: Encodings file not found."
+        return None, None, None, "Face encodings file not found."
 
+    # ------- Load database encodings -------
     try:
-        known_encodings_dict = np.load(ENCODINGS_FILE, allow_pickle=True).item()
-        known_face_filenames = list(known_encodings_dict.keys())
-        known_face_encodings = list(known_encodings_dict.values())
+        known_map = np.load(ENCODINGS_FILE, allow_pickle=True).item()
     except Exception as e:
-        return None, None, None, f"Error loading encodings file: {e}"
+        return None, None, None, f"Error loading encoding file: {e}"
 
-    if not known_face_encodings:
-        return None, None, None, "Error: The encodings file is empty."
+    if not known_map:
+        return None, None, None, "Database is empty."
 
-    try:
-        user_image_fr = face_recognition.load_image_file(user_image_path)
-        user_face_locations = face_recognition.face_locations(user_image_fr)
-        if not user_face_locations:
-            return None, None, None, "Error: Could not detect a face in the uploaded image."
-            
-        user_face_encoding = face_recognition.face_encodings(user_image_fr, user_face_locations)[0]
-        
-        user_gender = "Unknown"
-        if gender_net:
-            user_gender = get_gender(user_image_path, user_face_locations[0])
-        print(f"User gender detected: {user_gender}")
+    known_filenames = list(known_map.keys())
+    known_encodings = list(known_map.values())
 
-        face_distances = face_recognition.face_distance(known_face_encodings, user_face_encoding)
-        top_indices = np.argsort(face_distances)[:SEARCH_DEPTH]
-        best_overall_match_index = top_indices[0]
-        
-        final_match_index = -1 
+    # ------- Load user image -------
+    image = face_recognition.load_image_file(user_image_path)
+    face_locations = face_recognition.face_locations(image)
+    if not face_locations:
+        return None, None, None, "Could not detect a face in your photo."
 
-        if gender_net and user_gender != "Unknown":
-            for index in top_indices:
-                if face_distances[index] > TOLERANCE_THRESHOLD:
-                    break 
-                
-                match_filename = known_face_filenames[index]
-                match_image_path = os.path.join(DB_FULL_PATH, match_filename)
+    user_encoding = face_recognition.face_encodings(image, face_locations)[0]
 
-                try:
-                    match_image_fr = face_recognition.load_image_file(match_image_path)
-                    match_face_locations = face_recognition.face_locations(match_image_fr)
-                    if not match_face_locations:
-                        continue 
-                    match_gender = get_gender(match_image_path, match_face_locations[0])
-                    
-                    if match_gender == user_gender:
-                        print(f"Found gender-correct match: {match_filename}")
-                        final_match_index = index
-                        break
-                except Exception as e:
-                    print(f"Error checking gender for {match_filename}: {e}. Skipping.")
-                    continue
+    # Correct gender function
+    user_gender = get_gender(user_image_path, face_locations[0])
 
-        if final_match_index == -1:
-            print("Fallback: Using best overall match.")
-            final_match_index = best_overall_match_index
+    # ------- Compute distances -------
+    distances = face_recognition.face_distance(known_encodings, user_encoding)
 
-        if face_distances[final_match_index] <= TOLERANCE_THRESHOLD:
-             best_match_filename = known_face_filenames[final_match_index]
-             best_match_distance = face_distances[final_match_index]
-             return best_match_filename, user_gender, best_match_distance, None
-        else:
-             return None, None, None, "Sorry, no close match was found in our database."
-            
-    except Exception as e:
-        print(f"Error in find_best_match: {e}")
-        return None, None, None, "An error occurred during matching."
+    # ------- Take Top-N close matches -------
+    N = 5
+    sorted_indices = np.argsort(distances)[:N]
+
+    candidate_scores = []
+
+    for idx in sorted_indices:
+        filename = known_filenames[idx]
+        dist = float(distances[idx])
+
+        # Gender from filename (optional)
+        lower = filename.lower()
+        db_gender = "Unknown"
+        if "male" in lower:
+            db_gender = "Male"
+        elif "female" in lower:
+            db_gender = "Female"
+
+        # Gender mismatch penalty
+        penalty = 0.0
+        if user_gender != "Unknown" and db_gender != "Unknown" and user_gender != db_gender:
+            penalty = 0.15
+
+        score = dist + penalty
+        candidate_scores.append((score, dist, filename, db_gender))
+
+    # ------- Choose best candidate -------
+    best_score, best_distance, best_file, best_gender = min(candidate_scores, key=lambda x: x[0])
+
+    # Hard acceptance threshold
+    HARD_THRESHOLD = 0.60
+    if best_distance > HARD_THRESHOLD:
+        return None, None, None, "No strong match found."
+
+    # Prefer db gender if available
+    final_gender = user_gender
+    if best_gender != "Unknown":
+        final_gender = best_gender
+
+    return best_file, final_gender, best_distance, None
 
 
 @app.route('/')
@@ -217,4 +210,4 @@ def find_match_endpoint():
         })
 
 if __name__ == '__main__':
-    app.run(debug=True, host='0.0.0.0', port=5000)
+    app.run(debug=True, host='0.0.0.0', port=3000)

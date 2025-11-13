@@ -4,7 +4,6 @@ class MovieSelfieMatcher {
         this.bindEvents();
         
         // --- PARTICLE ANIMATION STATE ---
-        // We are merging the particle logic into this class
         this.particleState = {
           particles: [],
           textImageData: null,
@@ -26,18 +25,11 @@ class MovieSelfieMatcher {
         this.userImageSrc = null; 
         this.shareableBlob = null; 
         
-        this.sampleImages = [
-            'face_1.jpg', 'face_10.jpg', 'face_100.jpg', 'face_200.jpg', 
-            'face_300.jpg', 'face_400.jpg', 'face_500.jpg', 'face_600.jpg', 
-            'face_700.jpg', 'face_800.jpg', 'face_900.jpg', 'face_1000.jpg',
-            'face_1001.jpg', 'face_1002.jpg', 'face_1003.jpg', 'face_1004.jpg',
-            'face_1005.jpg', 'face_1006.jpg', 'face_1007.jpg', 'face_1008.jpg'
-        ];
-        this.imageCycleInterval = null;
+        // --- All counter/ASCII logic removed ---
     }
 
     initializeElements() {
-        // --- NEW: Header Canvas ---
+        // --- Header Canvas ---
         this.headerCanvas = document.getElementById('header-canvas');
         if (this.headerCanvas) {
             this.headerCtx = this.headerCanvas.getContext('2d');
@@ -83,9 +75,6 @@ class MovieSelfieMatcher {
         this.shareNowBtn = document.getElementById('shareNowBtn');
         this.downloadBtn = document.getElementById('downloadBtn');
         this.cancelShareBtn = document.getElementById('cancelShareBtn');
-        
-        // --- LOADING CYCLER ---
-        this.loadingImageCycler = document.getElementById('loadingImageCycler');
     }
 
     bindEvents() {
@@ -111,9 +100,6 @@ class MovieSelfieMatcher {
         window.addEventListener("touchend", () => this.handleTouchEnd());
         window.addEventListener("mouseleave", () => this.handleMouseLeave());
     }
-
-
-    // --- All other functions (setupDragAndDrop, handleFile, displayPreview, etc.) ---
     
     setupDragAndDrop() {
         ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
@@ -168,9 +154,6 @@ class MovieSelfieMatcher {
     clearImage() {
         console.log("🔄 Resetting PhotoCOPY to initial state...");
     
-        // --- Stop any running animations or loaders ---
-        this.stopImageCycler();
-    
         // --- Hide preview image and reset upload area ---
         this.previewImage.src = "";
         this.previewImage.style.display = "none";
@@ -195,6 +178,11 @@ class MovieSelfieMatcher {
         if (this.roastContainer) this.roastContainer.style.display = "none";
         if (this.matchInfo) this.matchInfo.style.display = "none";
         if (this.verifiedBadge) this.verifiedBadge.style.display = "none";
+
+        // --- NEW: Reset image for next reveal ---
+        if (this.matchedImage) {
+            this.matchedImage.classList.remove('reveal');
+        }
     
         // --- Reset state variables ---
         this.userImageSrc = null;
@@ -224,8 +212,6 @@ class MovieSelfieMatcher {
         }
     }
 
-
-    // ✅ --- MODIFIED: Handles delay and orchestrates processing ---
     async resizeAndProcessImage(file) {
         this.showLoading();
         
@@ -280,7 +266,6 @@ class MovieSelfieMatcher {
         });
     }
 
-    // ✅ --- MODIFIED: Now returns data/error instead of calling UI functions ---
     async processImage(imageBlob, originalFilename) {
         if (!imageBlob) {
             return { error: "Something went wrong. No file to process.", isSystemError: true };
@@ -312,7 +297,6 @@ class MovieSelfieMatcher {
         this.loadingState.style.display = 'flex'; 
         this.resultsActions.style.display = 'none';
         this.roastContainer.style.display = 'none';
-        this.startImageCycler(); 
     }
 
     scrollToResults() {
@@ -323,49 +307,63 @@ class MovieSelfieMatcher {
     }
 
     displayResults(data) {
-        this.stopImageCycler(); 
-        this.loadingState.style.display = 'none';
-        
-        this.matchDetails.style.display = 'none';
-        this.matchInfo.style.display = 'flex'; 
-        
-        this.matchedImage.src = data.matched_image_url;
-        
-        if (data.roast_message) {
-            this.roastMessage.textContent = data.roast_message;
-            this.roastContainer.style.display = 'block';
-        }
-        
-        if (data.match_score) {
-            const score = data.match_score;
-            const in_min = 0.55; const in_max = 0.40;
-            const out_min = 50; const out_max = 100;
-            const rawPercent = (score - in_min) * (out_max - out_min) / (in_max - in_min) + out_min;
-            const percent = Math.max(out_min, Math.min(out_max, rawPercent));
-            this.verifiedPercent.textContent = `${percent.toFixed(0)}%`;
-            this.verifiedBadge.style.display = 'flex'; 
-        }
-        this.resultsDisplay.style.display = 'block';
-        this.resultsActions.style.display = 'flex';
-        this.userImageSrc = this.previewImage.src;
-    }
-    
-    startImageCycler() {
-        this.stopImageCycler(); 
-        if (!this.loadingImageCycler) return;
-        const setRandomImage = () => {
-            const randomImage = this.sampleImages[Math.floor(Math.random() * this.sampleImages.length)];
-            this.loadingImageCycler.src = '/static/generic_face_database/' + randomImage;
-        };
-        setRandomImage(); 
-        this.imageCycleInterval = setInterval(setRandomImage, 60); 
-    }
-    
-    stopImageCycler() {
-        if (this.imageCycleInterval) {
-            clearInterval(this.imageCycleInterval);
-            this.imageCycleInterval = null;
-        }
+        this.loadingState.style.display = 'none';
+        
+        // Hide extra sections first
+        this.matchDetails.style.display = 'none';
+        this.matchInfo.style.display = 'flex';
+
+        // 1. Set matched image
+        this.matchedImage.src = data.matched_image_url;
+
+        // Reset reveal animation
+        this.matchedImage.classList.remove('reveal');
+        setTimeout(() => {
+            this.matchedImage.classList.add('reveal');
+        }, 50);
+
+        // 2. Roast message (if exists)
+        if (data.roast_message) {
+            this.roastMessage.textContent = data.roast_message;
+            this.roastContainer.style.display = 'block';
+        }
+
+        // 3. NEW — SMART PERCENTAGE CALCULATION (FIXED)
+        if (data.match_score) {
+            const s = data.match_score;
+            let percent = 0;
+
+            // --- FIX 1: Handle 100% for a perfect match ---
+            if (s === 0.0) {
+                percent = 100;
+            } else {
+                // (A) Normalize score → 0 to 1 range
+                const minScore = 0.35;  // Best possible lookalike
+                const maxScore = 0.55;  // Worst acceptable match (from your app.py)
+                
+                // --- FIX 2: Inverted normalization formula ---
+                // Now, a good score (0.35) maps to 1, and a bad score (0.55) maps to 0.
+                const normalized = Math.min(1, Math.max(0, (maxScore - s) / (maxScore - minScore)));
+
+                // (B) Apply logistic curve for natural AI-feeling scaling
+                const curved = 1 / (1 + Math.exp(-8 * (normalized - 0.5)));
+
+                // (C) Convert to display percent (50% → 99%)
+                // We cap at 99% so only a 0.0 score gets 100%
+                const percentRaw = 50 + curved * 49; // 50 + (curved * 49) = max 99%
+                percent = Math.round(percentRaw);
+            }
+
+            this.verifiedPercent.textContent = `${percent}%`;
+            this.verifiedBadge.style.display = 'flex';
+        }
+
+        // 4. Show result section
+        this.resultsDisplay.style.display = 'block';
+        this.resultsActions.style.display = 'flex';
+
+        // 5. Save for collage
+        this.userImageSrc = this.previewImage.src;
     }
     
     async showSharePreview() {
@@ -549,7 +547,6 @@ class MovieSelfieMatcher {
     }
     
     displayAppError(message) {
-        this.stopImageCycler();
         this.loadingState.style.display = 'none';
         this.roastMessage.textContent = message;
         this.roastContainer.style.display = 'block';
@@ -559,12 +556,10 @@ class MovieSelfieMatcher {
     }
     
     showSystemError(message) {
-        this.stopImageCycler();
         this.resetResults();
         alert(`Oops! Something went wrong:\n\n${message}`);
     }
 
-    // ✅ --- ADDED: resetResults helper function ---
     resetResults() {
         this.loadingState.style.display = 'none';
         this.resultsDisplay.style.display = 'none';
@@ -602,18 +597,17 @@ class MovieSelfieMatcher {
                 type: 'image/jpeg', lastModified: Date.now()
             });
             this.handleFile(snapshotFile);
-            this.scrollToResults(); // ✅ auto-scroll for camera captures too
+            this.scrollToResults(); 
 
         }, 'image/jpeg', this.IMAGE_QUALITY);
     }
     // --- END OF YOUR APP LOGIC ---
 
 
-    // --- ALL NEW PARTICLE ANIMATION FUNCTIONS ---
-    // These are now part of the MovieSelfieMatcher class
+    // --- ALL PARTICLE ANIMATION FUNCTIONS ---
     
     initParticleHeader() {
-        if (!this.headerCanvas) return; // Don't run if canvas isn't there
+        if (!this.headerCanvas) return;
         this.updateCanvasSize();
         this.createTextImage();
         this.createInitialParticles();
@@ -621,7 +615,6 @@ class MovieSelfieMatcher {
     }
 
     updateCanvasSize() {
-        // Set canvas to its styled size
         const rect = this.headerCanvas.getBoundingClientRect();
         this.headerCanvas.width = rect.width;
         this.headerCanvas.height = rect.height;
@@ -633,7 +626,7 @@ class MovieSelfieMatcher {
         const canvas = this.headerCanvas;
         ctx.save();
 
-        const fontSize = this.particleState.isMobile ? 50 : 70; // Smaller font for header
+        const fontSize = this.particleState.isMobile ? 50 : 70;
         ctx.font = `bold ${fontSize}px 'Noto Sans Malayalam', sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
@@ -677,12 +670,12 @@ class MovieSelfieMatcher {
             const index = (y * canvas.width + x) * 4;
 
             if (data[index + 3] > 128) {
-                const isTeal = data[index] < 50 && data[index + 1] > 200 && data[index + 2] > 150;
+                const isTael = data[index] < 50 && data[index + 1] > 200 && data[index + 2] > 150;
                 return {
                     x: x, y: y, baseX: x, baseY: y,
                     size: Math.random() * 1 + 0.5,
-                    color: isTeal ? "#00E6AE" : "white",
-                    scatteredColor: isTeal ? "#00E6AE" : "#FFFFFF",
+                    color: isTael ? "#00E6AE" : "white",
+                    scatteredColor: isTael ? "#00E6AE" : "#FFFFFF",
                     life: Math.random() * 100 + 50,
                 };
             }
@@ -692,7 +685,7 @@ class MovieSelfieMatcher {
 
     createInitialParticles() {
         const canvas = this.headerCanvas;
-        const baseParticleCount = 3500; // Reduced count for smaller header
+        const baseParticleCount = 3500;
         const particleCount = Math.floor(baseParticleCount * Math.sqrt((canvas.width * canvas.height) / (600 * 120)));
 
         for (let i = 0; i < particleCount; i++) {
@@ -701,29 +694,28 @@ class MovieSelfieMatcher {
         }
     }
 
+
+
     animate() {
         const ctx = this.headerCtx;
         const canvas = this.headerCanvas;
         const state = this.particleState;
 
         ctx.clearRect(0, 0, canvas.width, canvas.height);
-        // We make the background transparent so it sits on the card
-        // ctx.fillStyle = "black"; 
-        // ctx.fillRect(0, 0, canvas.width, canvas.height);
 
         const { x: mouseX, y: mouseY } = state.mousePosition;
-        const maxDistance = 120; // Smaller interaction radius
+        const maxDistance = 120;
 
         for (let i = 0; i < state.particles.length; i++) {
             const p = state.particles[i];
-            const dx = mouseX - (p.x + canvas.getBoundingClientRect().left); // Adjust for canvas position
+            const dx = mouseX - (p.x + canvas.getBoundingClientRect().left);
             const dy = mouseY - (p.y + canvas.getBoundingClientRect().top);
             const distance = Math.sqrt(dx * dx + dy * dy);
 
             if (distance < maxDistance && (state.isTouching || !("ontouchstart" in window))) {
                 const force = (maxDistance - distance) / maxDistance;
                 const angle = Math.atan2(dy, dx);
-                const moveX = Math.cos(angle) * force * 30; // Less aggressive force
+                const moveX = Math.cos(angle) * force * 30;
                 const moveY = Math.sin(angle) * force * 30;
                 p.x = p.baseX - moveX;
                 p.y = p.baseY - moveY;
@@ -763,7 +755,7 @@ class MovieSelfieMatcher {
     }
     handleTouchMove(e) {
         if (e.touches.length > 0) {
-            e.preventDefault();
+            // e.preventDefault(); // This line is GONE
             this.particleState.mousePosition = {
                 x: e.touches[0].clientX,
                 y: e.touches[0].clientY,

@@ -12,8 +12,14 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
+    <video id="bgVideo" autoplay muted loop playsinline>
+    <source src="{{ url_for('static', filename='background.mp4') }}" type="video/mp4">
+</video>
 
+    <!-- This container is the flex-column parent -->
     <div class="container">
+        
+        <!-- Child 1: Header -->
         <header class="header">
             <div class="header-content">
                 <h1 class="title">
@@ -23,6 +29,7 @@
             </div>
         </header>
 
+        <!-- Child 2: Main Content (this one has flex: 1 to grow) -->
         <main class="main-content">
             <div class="app-grid">
                 <div class="upload-section">
@@ -112,13 +119,15 @@
                                 </div>
                             </div>
 
+                            <!-- This is the clean loading animation -->
                             <div class="loading-state" id="loadingState" style="display: none;">
                                 <div class="match-finder-animation">
-                                    <img id="loadingImageCycler" src="" alt="Searching..." />
+                                    <!-- The inner circle is created by CSS -->
                                 </div>
                                 <p class="loading-text">Analyzing your image...</p>
-                                <p class="loading-subtext">Searching 450,000+ faces for your twin...</p>
+                                <p class="loading-subtext">Searching faces for your twin...</p>
                             </div>
+
                         </div>
 
                         <div class="results-actions" id="resultsActions" style="display: none;">
@@ -139,7 +148,8 @@
             </div>
         </main>
 
-        <footer class="footer">
+        <!-- Child 3: Footer -->
+       <footer class="footer">
           <a 
             href="https://buymeacoffee.com/murugnn9d" 
             target="_blank" 
@@ -155,8 +165,10 @@
         
           <p>&copy; 2025 PhotoCOPY. Powered by Team WithoutCHAYA.</p>
         </footer>
-    </div>
+        
+    </div> <!-- End of .container -->
     
+    <!-- Modals go outside the main container -->
     <div class="camera-modal" id="cameraModal">
         <div class="camera-content">
             <video id="webcamVideo" autoplay playsinline></video>
@@ -172,7 +184,7 @@
         <div class="share-content">
             <h3>Share Your Match</h3>
             <div id="sharePreviewLoader" style="display: none;">
-                <div class="loading-spinner"></div>
+                <div classs="loading-spinner"></div>
                 <p style="margin-top: 15px; color: var(--text-secondary);">Creating your collage...</p>
             </div>
             <div id="sharePreviewContent" style="display: none;">
@@ -189,85 +201,137 @@
         </div>
     </div>
 
-    <script src="{{ url_for('static', filename='main.js') }}?v=2.2"></script> 
+    <!-- Scripts -->
+    <script src="{{ url_for('static', filename='main.js') }}?v=3.0"></script> 
+
+    <!-- Floating Version Tag -->
     <div id="versionTag">V2</div>
-    <script>
-    document.addEventListener('DOMContentLoaded', () => {
-        const tag = document.getElementById('versionTag');
-        let isDragging = false;
-        let offsetX = 0, offsetY = 0;
 
-        const clamp = (val, min, max) => Math.max(min, Math.min(max, val));
+   <script>
+document.addEventListener("DOMContentLoaded", () => {
+    const tag = document.getElementById("versionTag");
 
-        function moveAt(x, y) {
-            const newX = clamp(x - offsetX, 0, window.innerWidth - tag.offsetWidth);
-            const newY = clamp(y - offsetY, 0, window.innerHeight - tag.offsetHeight);
-            tag.style.left = `${newX}px`;
-            tag.style.top = `${newY}px`;
-            tag.style.right = 'auto';
-            tag.style.bottom = 'auto';
+    let isDragging = false;
+    let offsetX = 0, offsetY = 0;
+    let lastTap = 0;
+
+    /* Snap to nearest side */
+    function snapToSide() {
+        const rect = tag.getBoundingClientRect();
+        const midpoint = window.innerWidth / 2;
+
+        if (rect.left + rect.width / 2 < midpoint) {
+            tag.style.left = "10px";
+            tag.style.right = "auto";
+        } else {
+            tag.style.right = "10px";
+            tag.style.left = "auto";
         }
+    }
 
-        function snapToEdge() {
-            const rect = tag.getBoundingClientRect();
-            const screenMid = window.innerWidth / 2;
-            if (rect.left + rect.width / 2 < screenMid) {
-                tag.style.left = '10px';
-                tag.style.right = 'auto';
-            } else {
-                tag.style.right = '10px';
-                tag.style.left = 'auto';
-            }
+    /* Circle back */
+    function collapse() {
+        tag.classList.remove("expanded");
+        tag.textContent = "V2";
+        snapToSide();
+    }
+
+    /* Expand into textbox */
+    function expand() {
+        tag.classList.add("expanded");
+        tag.textContent = "Version 2.0";
+        snapToSide();
+    }
+
+    /* Move tag */
+    function moveAt(x, y) {
+        const newX = Math.max(0, Math.min(x - offsetX, window.innerWidth - tag.offsetWidth));
+        const newY = Math.max(0, Math.min(y - offsetY, window.innerHeight - tag.offsetHeight));
+
+        tag.style.left = newX + "px";
+        tag.style.top = newY + "px";
+        tag.style.right = "auto";
+        tag.style.bottom = "auto";
+    }
+
+    /* -----------------------------
+       DOUBLE TAP / DOUBLE CLICK
+    ------------------------------ */
+    tag.addEventListener("click", () => {
+        const now = Date.now();
+        if (now - lastTap < 300) {
+            if (tag.classList.contains("expanded")) collapse();
+            else expand();
         }
-
-        tag.addEventListener('mousedown', (e) => {
-            isDragging = true;
-            const rect = tag.getBoundingClientRect();
-            offsetX = e.clientX - rect.left;
-            offsetY = e.clientY - rect.top;
-            tag.style.cursor = 'grabbing';
-            tag.style.transition = 'none';
-        });
-
-        document.addEventListener('mousemove', (e) => {
-            if (!isDragging) return;
-            moveAt(e.clientX, e.clientY);
-        });
-
-        document.addEventListener('mouseup', () => {
-            if (!isDragging) return;
-            isDragging = false;
-            tag.style.cursor = 'grab';
-            tag.style.transition = 'left 0.25s ease-out, right 0.25s ease-out';
-            snapToEdge();
-        });
-
-        tag.addEventListener('touchstart', (e) => {
-            isDragging = true;
-            const rect = tag.getBoundingClientRect();
-            const touch = e.touches[0];
-            offsetX = touch.clientX - rect.left;
-            offsetY = touch.clientY - rect.top;
-            tag.style.transition = 'none';
-        }, { passive: true });
-
-        tag.addEventListener('touchmove', (e) => {
-            if (!isDragging) return;
-            e.preventDefault();
-            const touch = e.touches[0];
-            moveAt(touch.clientX, touch.clientY);
-        }, { passive: false });
-
-        tag.addEventListener('touchend', () => {
-            if (!isDragging) return;
-            isDragging = false;
-            tag.style.transition = 'left 0.25s ease-out, right 0.25s ease-out';
-            snapToEdge();
-        });
-
-        window.addEventListener('resize', () => snapToEdge());
+        lastTap = now;
     });
-    </script>
 
-    </body>
+    /* -----------------------------
+       DRAG — MOUSE
+    ------------------------------ */
+    tag.addEventListener("mousedown", (e) => {
+        if (tag.classList.contains("expanded")) return;
+
+        isDragging = true;
+        const rect = tag.getBoundingClientRect();
+        offsetX = e.clientX - rect.left;
+        offsetY = e.clientY - rect.top;
+
+        tag.style.cursor = "grabbing";
+        tag.style.transition = "none";
+    });
+
+    document.addEventListener("mousemove", (e) => {
+        if (!isDragging) return;
+        moveAt(e.clientX, e.clientY);
+    });
+
+    document.addEventListener("mouseup", () => {
+        if (!isDragging) return;
+        isDragging = false;
+
+        tag.style.cursor = "grab";
+        tag.style.transition = ""; // restore animations
+        snapToSide();
+    });
+
+    /* -----------------------------
+       DRAG — TOUCH
+    ------------------------------ */
+    tag.addEventListener("touchstart", (e) => {
+        if (tag.classList.contains("expanded")) return;
+
+        isDragging = true;
+        const rect = tag.getBoundingClientRect();
+        const t = e.touches[0];
+
+        offsetX = t.clientX - rect.left;
+        offsetY = t.clientY - rect.top;
+
+        tag.style.transition = "none";
+    }, { passive: true });
+
+    tag.addEventListener("touchmove", (e) => {
+        if (!isDragging) return;
+        e.preventDefault();
+
+        const t = e.touches[0];
+        moveAt(t.clientX, t.clientY);
+    }, { passive: false });
+
+    tag.addEventListener("touchend", () => {
+        if (!isDragging) return;
+        isDragging = false;
+
+        tag.style.transition = "";
+        snapToSide();
+    });
+
+    window.addEventListener("resize", snapToSide);
+});
+</script>
+
+
+    
+</body>
 </html>
