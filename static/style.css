@@ -654,50 +654,6 @@ body {
     opacity: 1;
 }
 
-#versionTag {
-    position: fixed;
-    top: 50%;
-    right: 15px;
-    transform: translateY(-50%);
-    width: 60px;
-    height: 60px;
-    border-radius: 50%;
-    background-color: #00e676;
-    color: #0d0c0c;
-    font-weight: 900;
-    font-family: var(--font-mono);
-    font-size: 1.2rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    cursor: grab;
-    user-select: none;
-    z-index: 9999;
-
-    /* Smooth circle→box animation */
-    transition:
-        width 0.25s ease,
-        height 0.25s ease,
-        padding 0.25s ease,
-        border-radius 0.25s ease,
-        font-size 0.25s ease,
-        left 0.25s ease,
-        right 0.25s ease,
-        top 0.25s ease,
-        transform 0.25s ease,
-        background-color 0.25s ease;
-}
-
-#versionTag.expanded {
-    width: auto;
-    height: auto;
-    padding: 12px 20px;
-    border-radius: 12px;
-    font-size: 1rem;
-    cursor: default;
-    background-color: #00c76a; /* smoother green */
-}
-
 
 
 .preview-link {
@@ -716,42 +672,7 @@ body {
     background: #000;
 }
 
-.coffee-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.4em;
-  background: #ffdd00;
-  color: #000;
-  font-weight: 600;
-  text-decoration: none;
-  border-radius: 40px;
-  padding: 0.6em 1.2em;
-  margin-top: 0.6rem;
-  box-shadow: 0 4px 6px rgba(0,0,0,0.1);
-  transition: all 0.25s ease;
-}
-.coffee-btn:hover {
-  background: #ffe34f;
-  transform: translateY(-2px);
-  box-shadow: 0 6px 10px rgba(0,0,0,0.15);
-}
 
-.coffee-btn-icon {
-  display: inline-block;
-  transition: transform 0.2s ease, filter 0.2s ease;
-}
-
-.coffee-btn-icon:hover {
-  transform: scale(1.1);
-  filter: brightness(1.1);
-}
-
-.coffee-logo {
-  width: 52px;
-  height: auto;
-  display: block;
-}
 
 #bgVideo {
     position: fixed;
@@ -762,4 +683,180 @@ body {
     object-fit: cover; /* Important */
     z-index: -1;       /* Hide behind everything */
     filter: brightness(0.35) blur(2px); /* OPTIONAL: Make text readable */
+}
+
+.footer-version {
+    font-weight: 700;
+    font-size: 1.1rem;
+    color: var(--text-muted);
+    margin-bottom: 8px;
+}
+.footer-version {
+    font-size: 1rem;
+    opacity: 0.9;
+}
+
+#coffeeTag {
+    position: fixed;
+    top: 50%;
+    right: 10px;
+    transform: translateY(-50%);
+    background: #ffdd00;
+    border-radius: 50%;
+    height: 60px;
+    width: 60px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    z-index: 99999;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+    user-select: none;
+    transition: transform 0.15s ease;
+}
+
+#coffeeTag:active {
+    transform: translateY(-50%) scale(1.12); /* subtle press-grow */
+}
+
+#coffeeImg {
+    width: 65%;
+    height: auto;
+    object-fit: contain;
+    pointer-events: none;
+    transition: transform 0.2s ease;
+}
+
+.vibrospin {
+    animation: vibrospin 0.9s cubic-bezier(.68,-0.55,.27,1.55) forwards;
+}
+
+@keyframes vibrospin {
+    0%   { transform: rotate(0deg); }
+    10%  { transform: rotate(80deg); }
+    20%  { transform: rotate(160deg) scale(1.05); }
+    30%  { transform: rotate(240deg); }
+    40%  { transform: rotate(320deg) scale(0.97); }
+    50%  { transform: rotate(360deg); }
+    60%  { transform: rotate(420deg) scale(1.03); }
+    70%  { transform: rotate(480deg); }
+    80%  { transform: rotate(540deg) scale(0.95); }
+    90%  { transform: rotate(600deg); }
+    100% { transform: rotate(650deg) scale(1); }
+}
+
+
+body.midnight-mode-active {
+    filter: sepia(0.35) contrast(1.1) brightness(0.95) saturate(0.9);
+    background-color: #0b0b0b !important;
+}
+
+.midnight-mode-active .upload-card,
+.midnight-mode-active .results-card {
+    background: rgba(25, 25, 25, 0.9) !important;
+    border-color: rgba(255, 255, 255, 0.15) !important;
+}
+
+.midnight-mode-active #header-canvas {
+    opacity: 0.85;
+}
+
+.midnight-mode-active .roast-message {
+    color: #b7a77e !important;
+}
+body.secret-mode #bgVideo {
+    filter: hue-rotate(180deg) brightness(1.4) saturate(1.5);
+    transition: filter 0.6s ease;
+}
+
+.secret-popup {
+    position: fixed;
+    top: 20px;
+    left: 50%;
+    transform: translateX(-50%) scale(0.85);
+    background: rgba(0, 0, 0, 0.65);
+    backdrop-filter: blur(12px);
+    padding: 14px 28px;
+    border-radius: 16px;
+    font-size: 1.1rem;
+    font-weight: 700;
+    color: #00ffd5;
+    border: 1px solid rgba(0, 255, 213, 0.4);
+    box-shadow: 0 4px 20px rgba(0,255,213,0.25);
+    opacity: 0;
+    transition: all 0.35s cubic-bezier(.34,.79,.38,1.24);
+    z-index: 999999;
+    letter-spacing: 0.5px;
+}
+
+.secret-popup.show {
+    opacity: 1;
+    transform: translateX(-50%) scale(1);
+}
+
+#bgVideo {
+    transition: opacity 0.6s ease-in-out;
+}
+
+.video-fade-out {
+    opacity: 0;
+}
+
+.video-fade-in {
+    opacity: 1;
+}
+
+#secretOverlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    pointer-events: none;
+    background: rgba(255,255,255,0);
+    backdrop-filter: blur(0px);
+    opacity: 0;
+    z-index: 99998;
+    transition: opacity 0.6s ease, backdrop-filter 0.6s ease;
+}
+
+/* Shine sweep effect */
+#secretOverlay.shine::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: -150%;
+    width: 50%;
+    height: 100%;
+    background: linear-gradient(
+        120deg,
+        rgba(255,255,255,0) 0%,
+        rgba(255,255,255,0.7) 50%,
+        rgba(255,255,255,0) 100%
+    );
+    transform: skewX(-20deg);
+    animation: sweep 1.2s ease forwards;
+}
+
+@keyframes sweep {
+    0% { left: -150%; }
+    100% { left: 150%; }
+}
+
+#secretOverlay.active {
+    opacity: 1;
+    backdrop-filter: blur(10px) brightness(1.2);
+}
+#subTitle {
+    transition: opacity 0.5s ease, transform 0.4s ease;
+}
+
+#subTitle.fade-out {
+    opacity: 0;
+    transform: translateY(-6px);
+}
+
+#subTitle.fade-in {
+    opacity: 1;
+    transform: translateY(0);
 }

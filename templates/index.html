@@ -12,9 +12,14 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-    <video id="bgVideo" autoplay muted loop playsinline>
-    <source src="{{ url_for('static', filename='background.mp4') }}" type="video/mp4">
+    <video id="bgVideo" autoplay muted loop playsinline poster="/static/bg-placeholder.jpg">
+    <source id="bgSource" src="{{ url_for('static', filename='background.mp4') }}" type="video/mp4">
+    <source src="{{ url_for('static', filename='background.webm') }}" type="video/webm">
 </video>
+
+
+
+
 
     <div class="container">
         
@@ -23,7 +28,7 @@
                 <h1 class="title">
                     <canvas id="header-canvas"></canvas>
                 </h1>
-                <p class="subtitle">Unlock your useless twin—because why not?</p>
+                <p class="subtitle" id="subtitle">Unlock your useless twin—because why not?</p>
             </div>
         </header>
         <main class="main-content">
@@ -142,18 +147,7 @@
         </main>
 
        <footer class="footer">
-          <a 
-            href="https://buymeacoffee.com/murugnn9d" 
-            target="_blank" 
-            rel="noopener noreferrer"
-            class="coffee-btn-icon"
-          >
-            <img 
-              src="{{ url_for('static', filename='buymeacoffee.png') }}" 
-              alt="Buy Me a Coffee"
-              class="coffee-logo"
-            >
-          </a>
+          <div class="footer-version">V2</div>
         
           <p>&copy; 2025 PhotoCOPY. Powered by Team WithoutCHAYA.</p>
         </footer>
@@ -193,21 +187,40 @@
 
     <script src="{{ url_for('static', filename='main.js') }}?v=3.0"></script> 
 
-    <div id="versionTag">V2</div>
+    <div id="coffeeTag">
+    <img id="coffeeImg" src="{{ url_for('static', filename='buymeacoffee.png') }}">
+</div>
 
-   <script>
+
+<script>
 document.addEventListener("DOMContentLoaded", () => {
-    const tag = document.getElementById("versionTag");
+    const tag = document.getElementById("coffeeTag");
+    const img = document.getElementById("coffeeImg");
+    const url = "https://buymeacoffee.com/murugnn9d";
 
-    let isDragging = false;
-    let offsetX = 0, offsetY = 0;
-    let lastTap = 0;
+    let dragging = false;
+    let sx = 0, sy = 0;
+
+    function vibrate() {
+        if (navigator.vibrate) navigator.vibrate([40, 30, 40]);
+    }
+
+    function spinAndRedirect() {
+        vibrate();
+        img.classList.add("vibrospin");
+        setTimeout(() => {
+            img.classList.remove("vibrospin");
+            window.location.href = url;
+        }, 900);
+    }
 
     function snapToSide() {
-        const rect = tag.getBoundingClientRect();
-        const midpoint = window.innerWidth / 2;
+        const r = tag.getBoundingClientRect();
+        const mid = window.innerWidth / 2;
 
-        if (rect.left + rect.width / 2 < midpoint) {
+        tag.style.transition = "left 0.25s ease, right 0.25s ease, top 0.25s ease";
+
+        if (r.left + r.width / 2 < mid) {
             tag.style.left = "10px";
             tag.style.right = "auto";
         } else {
@@ -216,96 +229,57 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
-    function collapse() {
-        tag.classList.remove("expanded");
-        tag.textContent = "V2";
-        snapToSide();
-    }
-
-    function expand() {
-        tag.classList.add("expanded");
-        tag.textContent = "Version 2.0";
-        snapToSide();
-    }
-
-    function moveAt(x, y) {
-        const newX = Math.max(0, Math.min(x - offsetX, window.innerWidth - tag.offsetWidth));
-        const newY = Math.max(0, Math.min(y - offsetY, window.innerHeight - tag.offsetHeight));
-
-        tag.style.left = newX + "px";
-        tag.style.top = newY + "px";
-        tag.style.right = "auto";
-        tag.style.bottom = "auto";
-    }
-
     tag.addEventListener("click", () => {
-        const now = Date.now();
-        if (now - lastTap < 300) {
-            if (tag.classList.contains("expanded")) collapse();
-            else expand();
-        }
-        lastTap = now;
+        if (!dragging) spinAndRedirect();
     });
-    tag.addEventListener("mousedown", (e) => {
-        if (tag.classList.contains("expanded")) return;
 
-        isDragging = true;
-        const rect = tag.getBoundingClientRect();
-        offsetX = e.clientX - rect.left;
-        offsetY = e.clientY - rect.top;
-
-        tag.style.cursor = "grabbing";
+    tag.addEventListener("mousedown", e => {
+        dragging = true;
         tag.style.transition = "none";
+        const r = tag.getBoundingClientRect();
+        sx = e.clientX - r.left;
+        sy = e.clientY - r.top;
     });
 
-    document.addEventListener("mousemove", (e) => {
-        if (!isDragging) return;
-        moveAt(e.clientX, e.clientY);
+    document.addEventListener("mousemove", e => {
+        if (!dragging) return;
+        tag.style.left = e.clientX - sx + "px";
+        tag.style.top = e.clientY - sy + "px";
+        tag.style.right = "auto";
     });
 
     document.addEventListener("mouseup", () => {
-        if (!isDragging) return;
-        isDragging = false;
-
-        tag.style.cursor = "grab";
-        tag.style.transition = ""; 
+        if (!dragging) return;
+        dragging = false;
         snapToSide();
     });
 
-    tag.addEventListener("touchstart", (e) => {
-        if (tag.classList.contains("expanded")) return;
-
-        isDragging = true;
-        const rect = tag.getBoundingClientRect();
-        const t = e.touches[0];
-
-        offsetX = t.clientX - rect.left;
-        offsetY = t.clientY - rect.top;
-
+    tag.addEventListener("touchstart", e => {
+        dragging = true;
         tag.style.transition = "none";
+        const t = e.touches[0];
+        const r = tag.getBoundingClientRect();
+        sx = t.clientX - r.left;
+        sy = t.clientY - r.top;
     }, { passive: true });
 
-    tag.addEventListener("touchmove", (e) => {
-        if (!isDragging) return;
-        e.preventDefault();
-
+    tag.addEventListener("touchmove", e => {
         const t = e.touches[0];
-        moveAt(t.clientX, t.clientY);
+        tag.style.left = t.clientX - sx + "px";
+        tag.style.top = t.clientY - sy + "px";
+        tag.style.right = "auto";
+        e.preventDefault();
     }, { passive: false });
 
     tag.addEventListener("touchend", () => {
-        if (!isDragging) return;
-        isDragging = false;
-
-        tag.style.transition = "";
+        dragging = false;
         snapToSide();
     });
-
-    window.addEventListener("resize", snapToSide);
 });
 </script>
 
 
-    
+ <div id="secretOverlay"></div>
+
 </body>
 </html>
