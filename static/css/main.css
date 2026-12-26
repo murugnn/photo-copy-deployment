@@ -338,12 +338,15 @@ button:active:enabled { transform: scale(0.985); }
 
 .upload-center-slot {
     width: min(100%, 520px);
+    min-width: 0;
     pointer-events: auto;
     will-change: transform, opacity;
 }
 
 .upload-panel {
     width: 100%;
+    min-width: 0;
+    max-width: 100%;
     padding: clamp(12px, 2vh, 20px) clamp(10px, 2vw, 18px);
     border-radius: var(--radius-surface);
     background: transparent;
@@ -457,7 +460,9 @@ button:active:enabled { transform: scale(0.985); }
     display: grid;
     place-content: center;
     justify-items: center;
-    gap: 8px;
+    gap: 7px;
+    width: 100%;
+    max-width: 100%;
 }
 
 .square-drop-badge {
@@ -475,15 +480,25 @@ button:active:enabled { transform: scale(0.985); }
 .square-drop-title {
     font-size: 0.94rem;
     font-weight: 600;
+    line-height: 1.2;
     letter-spacing: -0.02em;
     color: var(--text-primary);
 }
 
 .square-drop-sub {
+    display: grid;
+    justify-items: center;
+    gap: 2px;
     font-family: var(--font-mono);
-    font-size: 0.7rem;
-    letter-spacing: 0.03em;
+    font-size: 0.69rem;
+    line-height: 1.35;
+    letter-spacing: 0.02em;
     color: var(--text-muted);
+    max-width: 100%;
+}
+
+.square-drop-sub > span {
+    white-space: nowrap;
 }
 
 /* Full Uncropped Selected Preview Inside Same Square */
@@ -1551,8 +1566,32 @@ button:active:enabled { transform: scale(0.985); }
     .cosmos-square-drop {
         width: clamp(154px, 23dvh, 198px);
         height: clamp(154px, 23dvh, 198px);
-        padding: 14px;
-        gap: 6px;
+        padding: 12px;
+    }
+
+    .square-drop-prompt {
+        gap: 5px;
+    }
+
+    .square-drop-badge {
+        width: 40px;
+        height: 40px;
+        border-radius: 12px;
+        margin-bottom: 0;
+    }
+
+    .square-drop-badge svg {
+        width: 21px;
+        height: 21px;
+    }
+
+    .square-drop-title {
+        font-size: 0.87rem;
+    }
+
+    .square-drop-sub {
+        font-size: 0.64rem;
+        letter-spacing: 0.01em;
     }
 
     .upload-actions-group {
@@ -1690,8 +1729,34 @@ button:active:enabled { transform: scale(0.985); }
     }
 
     .cosmos-square-drop {
-        width: clamp(144px, 21dvh, 178px);
-        height: clamp(144px, 21dvh, 178px);
+        width: clamp(152px, 21.5dvh, 184px);
+        height: clamp(152px, 21.5dvh, 184px);
+        padding: 11px;
+        border-radius: 20px;
+    }
+
+    .square-drop-prompt {
+        gap: 4px;
+    }
+
+    .square-drop-badge {
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
+    }
+
+    .square-drop-badge svg {
+        width: 18px;
+        height: 18px;
+    }
+
+    .square-drop-title {
+        font-size: 0.83rem;
+    }
+
+    .square-drop-sub {
+        font-size: 0.60rem;
+        letter-spacing: 0;
     }
 
     .upload-actions-group {
@@ -1766,6 +1831,26 @@ button:active:enabled { transform: scale(0.985); }
 }
 
 @media (max-width: 360px) {
+    .upload-overlay {
+        padding-inline: max(10px, env(safe-area-inset-left));
+    }
+    .upload-panel {
+        padding-inline: 2px;
+        gap: 9px;
+    }
+    .cosmos-hero-title {
+        font-size: clamp(1.58rem, 8.2vw, 1.85rem);
+    }
+    .upload-actions-group {
+        gap: 4px;
+        flex-wrap: wrap;
+        justify-content: center;
+    }
+    .upload-actions-group .pill-btn {
+        padding: 0 8px;
+        min-height: 34px;
+        font-size: 0.68rem;
+    }
     .site-credit-bar { gap: 2px; padding-inline: 6px; }
     .site-credit-bar .credit-link { padding-inline: 4px; }
 }

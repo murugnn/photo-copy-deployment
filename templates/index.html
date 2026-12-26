@@ -29,7 +29,7 @@
     <link rel="icon" href="{{ url_for('static', filename='studio/mark.svg', v=4) }}" type="image/svg+xml">
     <link rel="preload" href="{{ url_for('static', filename='fonts/hanken-grotesk-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css', v=6) }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css', v=10) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css', v=11) }}">
     <script src="{{ url_for('static', filename='vendor/gsap/gsap.min.js') }}" defer></script>
     <script src="{{ url_for('static', filename='vendor/gsap/Observer.min.js') }}" defer></script>
     <script id="initialGalleryData" type="application/json">{{ initial_gallery | tojson }}</script>
@@ -94,7 +94,10 @@
                                 <span class="square-drop-prompt" id="dropIdleState">
                                     <span class="square-drop-badge" aria-hidden="true">{{ icon('upload', 26) }}</span>
                                     <span class="square-drop-title">Drop portrait here</span>
-                                    <span class="square-drop-sub">Front-facing · Good lighting · JPG/PNG</span>
+                                    <span class="square-drop-sub">
+                                        <span>Clear, front-facing</span>
+                                        <span>JPG · PNG · WebP</span>
+                                    </span>
                                 </span>
                                 <span class="drop-frame" id="dropFrame" hidden>
                                     <img class="drop-preview-img" id="uploadPreviewImg" alt="Selected portrait preview" hidden>
