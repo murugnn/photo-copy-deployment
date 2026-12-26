@@ -28,11 +28,11 @@
     <link rel="icon" href="{{ url_for('static', filename='studio/mark.svg', v=4) }}" type="image/svg+xml">
     <link rel="preload" href="{{ url_for('static', filename='fonts/hanken-grotesk-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css', v=6) }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css', v=7) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css', v=8) }}">
     <script src="{{ url_for('static', filename='vendor/gsap/gsap.min.js') }}" defer></script>
     <script src="{{ url_for('static', filename='vendor/gsap/Observer.min.js') }}" defer></script>
     <script id="initialGalleryData" type="application/json">{{ initial_gallery | tojson }}</script>
-    <script type="module" src="{{ url_for('static', filename='js/app.js', v=7) }}"></script>
+    <script type="module" src="{{ url_for('static', filename='js/app.js', v=8) }}"></script>
 </head>
 <body>
     <a class="skip-link" href="#studioStage">Skip to portrait finder</a>
@@ -262,7 +262,7 @@
         </section>
 
         <!-- Global Centered Footer Attribution (Visible on Home, Spiral & Detail; bottom corners stay clear) -->
-        <nav class="site-credit-bar" id="siteCreditBar" aria-label="Developer and support links">
+        <nav class="site-credit-bar" id="siteCreditBar" aria-label="Site credits and support">
             <a class="credit-link" href="https://murugnn.vercel.app/" target="_blank" rel="noopener noreferrer">
                 <span>S Murugan</span>
                 {{ icon('out', 12) }}
@@ -272,6 +272,8 @@
                 <span class="coffee-badge-dot" aria-hidden="true">{{ icon('coffee', 13) }}</span>
                 <span>Buy me a coffee</span>
             </a>
+            <span class="credit-dot" aria-hidden="true">·</span>
+            <a class="credit-link" href="{{ url_for('portrait_credits') }}">Photo credits</a>
         </nav>
     </main>
 

@@ -119,8 +119,9 @@ export class DetailView {
             this.userImg.alt = this.sampleName ? `Sample portrait of ${this.sampleName}` : 'Your uploaded portrait';
         }
 
-        this.celebSourceLink.hidden = !match.source_url;
-        if (match.source_url) this.celebSourceLink.href = match.source_url;
+        const sourceUrl = match.portrait_credit?.url || match.source_url;
+        this.celebSourceLink.hidden = !sourceUrl;
+        if (sourceUrl) this.celebSourceLink.href = sourceUrl;
         else this.celebSourceLink.removeAttribute('href');
 
         this.applyImageWithFallback(this.celebImg, getPortraitSources(match), name);
@@ -286,6 +287,15 @@ export class DetailView {
         ctx.fillStyle = '#6E6C68';
         ctx.font = '400 16px "IBM Plex Mono", monospace';
         ctx.fillText(window.location.host || 'photocopy', width - margin, 990);
+
+        if (match.portrait_credit) {
+            const { artist, license, url } = match.portrait_credit;
+            const credit = [artist, license, 'cropped'].filter(Boolean).join(' · ');
+            ctx.textAlign = 'left';
+            ctx.font = '400 16px "Hanken Grotesk", "Inter", sans-serif';
+            ctx.fillText(fitPosterText(ctx, credit, width - margin * 2), margin, 1030);
+            ctx.fillText(new URL(url, window.location.origin).href, margin, 1053);
+        }
     }
 
     downloadPoster() {

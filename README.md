@@ -2,7 +2,7 @@
 
 [Open PhotoCOPY](https://photocopy-in.onrender.com/)
 
-Find your closest celebrity lookalike from a portrait upload or webcam capture across **7,743** indexed portraits (**5,137** named public figures), compare the top **10** matches in a light-theme 3D Spiral, explore plain-language facial feature resemblances, and download a shareable comparison poster.
+Find your closest celebrity lookalike from a portrait upload or webcam capture across **7,970** indexed portraits (**5,341** named public figures), compare the top **10** matches in a light-theme 3D Spiral, explore plain-language facial feature resemblances, and download a shareable comparison poster.
 
 Built by [S Murugan](https://murugnn.vercel.app/) with Team WithoutCHAYA · [Buy me a coffee](https://buymeacoffee.com/murugnn9d)
 
@@ -41,6 +41,8 @@ Defaults load the shipped Dual-Engine index (`face_index.npz`) and ONNX models w
 4. User photos are processed purely in memory and never saved to disk. Comparison posters are rendered on demand in the browser.
 
 ## Rebuild or expand the portrait archive
+
+The Indian collection bundles 230 licensed portraits from Hindi, Tamil, Telugu, Malayalam, and Kannada cinema and Indian music. Each record credits the source and license in the [portrait manifest](static/portraits/india/manifest.json) and on the app’s Photo credits page. PhotoCOPY serves the crops locally and uses precomputed facial landmarks for the match breakdown.
 
 ```sh
 pip install -r requirements-dev.txt

@@ -874,5 +874,42 @@ def test_gallery_endpoint_and_custom_top_k():
     assert len(matched["top_matches"]) == 5
 
 
+def test_indian_gallery_mixes_industries_and_keeps_attribution():
+    urls = [f"https://example.org/portrait-{i}.jpg" for i in range(5)]
+    collection = {
+        urls[3]: {
+            "name": "Kannada Artist",
+            "source_page": "https://commons.wikimedia.org/wiki/File:Portrait.jpg",
+            "artist": "Portrait Photographer",
+            "wikidata_id": "Q123",
+            "industry": "Kannada",
+            "aliases": ["Former Stage Name"],
+            "license": "CC BY 4.0",
+            "license_url": "https://creativecommons.org/licenses/by/4.0/",
+        },
+    }
+    index = FaceIndex(
+        filenames=urls,
+        fused_encodings=np.eye(5, 256, dtype=np.float32),
+        display_names=["Telugu Artist A", "Telugu Artist B", "Kannada Artist", "Kannada Artist", "Global Artist"],
+        sources=["Wikimedia · Telugu Cinema"] * 2 + ["Global", "Wikimedia · Kannada Cinema", "Global"],
+        quality_scores=[100, 90, 200, 80, 60],
+    )
+    with patch.object(app_module, "load_bundled_portraits", return_value=collection):
+        app = app_module.create_app({
+            "TESTING": True, "FACE_INDEX": index, "FACE_PIPELINE": MagicMock(), "GENDER_NET": None,
+        })
+    client = app.test_client()
+
+    items = client.get("/gallery").get_json()["items"]
+    assert [item["id"] for item in items] == [3, 0, 1, 4]
+    assert [item["indian"] for item in items] == [True, True, True, False]
+    assert items[0]["source_url"] == collection[urls[3]]["source_page"]
+    assert client.get("/gallery?q=former+stage+name").get_json()["items"] == [items[0]]
+    credits = client.get("/portrait-credits").get_data(as_text=True)
+    assert 'id="q123"' in credits
+    assert "Portrait Photographer" in credits
+    assert collection[urls[3]]["license_url"] in credits
+
 
 

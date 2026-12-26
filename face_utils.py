@@ -62,12 +62,12 @@ ANN_THRESHOLD_COUNT = 25000
 
 def load_bundled_portraits() -> dict[str, dict]:
     """Return the source URL and attribution for each shipped portrait."""
-    manifest = PORTRAIT_FOLDER / "manifest.json"
-    if not manifest.is_file():
-        return {}
-    with manifest.open(encoding="utf-8") as stream:
-        records = json.load(stream)
-    return {record["url"]: record for record in records}
+    portraits = {}
+    for manifest in (PORTRAIT_FOLDER / "manifest.json", PORTRAIT_FOLDER / "india" / "manifest.json"):
+        if manifest.is_file():
+            with manifest.open(encoding="utf-8") as stream:
+                portraits.update((record["url"], record) for record in json.load(stream))
+    return portraits
 
 
 def _l2_normalize(arr: np.ndarray, axis: int = -1) -> np.ndarray:

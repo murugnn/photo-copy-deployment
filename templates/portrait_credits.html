@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Portrait credits · PhotoCOPY</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css', v=6) }}">
+    <style>
+        body { margin: 0; background: var(--bg-primary); color: var(--text-primary); font: 1rem/1.5 var(--font-sans); }
+        main { max-width: 48rem; margin: auto; padding: 2rem 1.25rem 4rem; }
+        a { color: inherit; text-underline-offset: .2em; }
+        h1 { margin: 2rem 0 .5rem; font-size: clamp(2rem, 7vw, 3.5rem); line-height: 1; }
+        h2 { margin: 2.5rem 0 .5rem; }
+        ul { list-style: none; padding: 0; }
+        li { border-top: 1px solid var(--border-subtle); padding: .65rem .25rem; overflow-wrap: anywhere; }
+        li:target { background: var(--surface-elevated); }
+    </style>
+</head>
+<body>
+    <main>
+        <a href="{{ url_for('home') }}">Back to PhotoCOPY</a>
+        <h1>Portrait credits</h1>
+        <p>Photographs are cropped and resized from the sources below. Each crop retains the source photograph’s license.</p>
+        {% for group in records | groupby('industry') %}
+        <h2>{{ 'Indian music' if group.grouper == 'Music' else group.grouper ~ ' cinema' }}</h2>
+        <ul>
+            {% for record in group.list %}
+            <li id="{{ record.wikidata_id | lower }}">
+                <a href="{{ record.source_page }}">{{ record.name }}</a>
+                {% if record.artist %} · {{ record.artist }}{% endif %}
+                · {% if record.license_url %}<a href="{{ record.license_url }}">{{ record.license }}</a>{% else %}{{ record.license }}{% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+        {% endfor %}
+    </main>
+</body>
+</html>

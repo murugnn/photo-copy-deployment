@@ -13,6 +13,7 @@ import urllib.error
 import urllib.request
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from itertools import zip_longest
 from typing import Any
 
 import cv2
@@ -59,12 +60,16 @@ THUMB_CACHE_MAX_ITEMS = max(32, int(os.environ.get("THUMB_CACHE_MAX_ITEMS", "160
 THUMB_SIZE_THRESHOLD_BYTES = 220 * 1024
 THUMB_MAX_DIM = 560
 
-INDIAN_GALLERY_SOURCES = frozenset({
-    "Wikimedia · Indian Cinema",
-    "Wikidata · Indian Cinema",
-    "Wikimedia · Malayalam Cinema",
-    "Wikimedia · Tamil Cinema",
-})
+INDIAN_GALLERY_GROUPS = {
+    "Wikimedia · Indian Cinema": "Hindi",
+    "Wikimedia · Hindi Cinema": "Hindi",
+    "Wikimedia · Kannada Cinema": "Kannada",
+    "Wikimedia · Malayalam Cinema": "Malayalam",
+    "Wikimedia · Tamil Cinema": "Tamil",
+    "Wikimedia · Telugu Cinema": "Telugu",
+    "Wikimedia · Indian Music": "Music",
+    "Wikidata · Indian Cinema": "Indian Cinema",
+}
 
 _NON_PORTRAIT_KEYWORDS = ("painting", "sketch", "caricature", "statue", "poster", "logo")
 
@@ -343,13 +348,16 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         if idx is None or len(idx) == 0:
             return []
         seen_people: set[str] = set()
-        indian_list: list[int] = []
+        indian_groups: dict[str, list[int]] = {}
         bundled_list: list[int] = []
         hf_celeb: list[int] = []
         hf_hollywood: list[int] = []
         other_named: list[int] = []
 
-        order = sorted(range(len(idx)), key=lambda i: -float(idx.quality_scores[i]))
+        order = sorted(range(len(idx)), key=lambda i: (
+            not (idx.filenames[i] in bundled and i < len(idx.sources) and idx.sources[i] in INDIAN_GALLERY_GROUPS),
+            -float(idx.quality_scores[i]),
+        ))
         for i in order:
             name = idx.display_names[i].strip() if i < len(idx.display_names) else ""
             if not name:
@@ -363,8 +371,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             if any(bad in low for bad in _NON_PORTRAIT_KEYWORDS):
                 continue
             seen_people.add(pkey)
-            if src in INDIAN_GALLERY_SOURCES:
-                indian_list.append(i)
+            if src in INDIAN_GALLERY_GROUPS:
+                indian_groups.setdefault(INDIAN_GALLERY_GROUPS[src], []).append(i)
             elif fname in bundled:
                 bundled_list.append(i)
             elif src == "Hugging Face · Celebrity Faces":
@@ -374,7 +382,11 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             else:
                 other_named.append(i)
 
-        # Blend global non-Indian icons cleanly, then enforce exact 3:1 (75% Indian : 25% global) feed ratio
+        indian_list = [
+            i for group in zip_longest(*indian_groups.values()) for i in group if i is not None
+        ]
+
+        # Rotate through industries while keeping the existing 3:1 gallery mix.
         global_list: list[int] = []
         g_buckets = [hf_celeb, bundled_list, hf_hollywood, other_named]
         g_cursors = [0, 0, 0, 0]
@@ -420,7 +432,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             "share_url": share_url,
             "source_url": source_url,
             "bundled": b_rec is not None,
-            "indian": src in INDIAN_GALLERY_SOURCES,
+            "indian": src in INDIAN_GALLERY_GROUPS,
         }
 
     app.extensions["gallery_indices"] = _build_gallery_indices(
@@ -484,6 +496,14 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             mimetype="application/xml",
         )
 
+    @app.get("/portrait-credits")
+    def portrait_credits():
+        portraits = current_app.extensions["bundled_portraits"].values()
+        records = sorted((record for record in portraits if record.get("wikidata_id")), key=lambda record: (
+            record["industry"], record["name"].casefold(),
+        ))
+        return render_template("portrait_credits.html", records=records)
+
     @app.route("/gallery")
     def gallery_feed():
         idx: FaceIndex | None = current_app.extensions.get("face_index")
@@ -501,6 +521,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 i for i in pool
                 if query in idx.display_names[i].lower()
                 or query in (idx.sources[i].lower() if i < len(idx.sources) else "")
+                or any(query in alias.lower() for alias in bundled.get(idx.filenames[i], {}).get("aliases", ()))
             ]
         else:
             matching = pool
@@ -788,6 +809,11 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     "share_image_url": share_url,
                     "original_image_url": original_url,
                     "source_url": source_url,
+                    "portrait_credit": {
+                        "artist": bundled["artist"],
+                        "license": bundled["license"],
+                        "url": url_for("portrait_credits", _anchor=bundled["wikidata_id"].lower()),
+                    } if bundled and bundled.get("wikidata_id") else None,
                     "display_name": display_name,
                     "source": source_name,
                     "match_score": round(float(score_val), 6),

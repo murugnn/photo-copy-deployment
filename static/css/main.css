@@ -1641,6 +1641,11 @@ button:active:enabled { transform: scale(0.985); }
     }
 }
 
+@media (max-width: 360px) {
+    .site-credit-bar { gap: 2px; padding-inline: 6px; }
+    .site-credit-bar .credit-link { padding-inline: 4px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
         animation: none !important;
