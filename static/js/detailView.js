@@ -1,10 +1,12 @@
 import {
     canvasToJpegBlob,
+    formatMatchScore,
     getMatchScore,
     getPortraitSources,
     getWebGLSafeSources,
     loadImageElement,
-} from './api.js';
+    requestMatchLandmarks,
+} from './api.js?v=10';
 
 function fitPosterText(ctx, text, maxW) {
     if (ctx.measureText(text).width <= maxW) return text;
@@ -46,7 +48,9 @@ export class DetailView {
         this.activeIndex = 0;
         this.userPreviewUrl = null;
         this.sampleName = null;
+        this.userProfile = null;
         this.shareReq = 0;
+        this.landmarkReq = 0;
         this.shareFile = null;
 
         this.bindEvents();
@@ -78,11 +82,12 @@ export class DetailView {
         }
     }
 
-    open(matches, activeIndex, { userPreviewUrl, sampleName }) {
+    open(matches, activeIndex, { userPreviewUrl, sampleName, userProfile = null }) {
         this.matches = matches || [];
         this.activeIndex = Math.max(0, Math.min(activeIndex, this.matches.length - 1));
         this.userPreviewUrl = userPreviewUrl;
         this.sampleName = sampleName;
+        this.userProfile = userProfile;
         this.renderCurrentMatch();
     }
 
@@ -111,7 +116,7 @@ export class DetailView {
         this.celebCaption.textContent = name;
         this.userLabel.textContent = this.sampleName || 'Your portrait';
         this.userSourceLink.hidden = !this.sampleName;
-        this.scoreValue.textContent = score !== null ? `${score}%` : '--';
+        this.scoreValue.textContent = formatMatchScore(score);
         this.reasonSummary.textContent = match.reason_summary || match.source || '';
 
         if (this.userPreviewUrl) {
@@ -144,13 +149,28 @@ export class DetailView {
         tryNext();
     }
 
-    openScoreModal(matchOverride = null) {
-        const match = matchOverride || this.matches[this.activeIndex];
-        if (!match) return;
+    renderScoreModalContent(match) {
         const score = getMatchScore(match);
+        const pctLabel = formatMatchScore(score);
         document.getElementById('scoreInfoLiveNote').textContent = score !== null
-            ? `${score}% visual resemblance estimate. ${match.reason_summary || ''}`.trim()
+            ? `${pctLabel} calculated visual resemblance. ${match.reason_summary || ''}`.trim()
             : (match.reason_summary || 'Resemblance breakdown.');
+
+        const bd = match.score_breakdown;
+        const formulaEl = document.getElementById('scoreFormulaNote');
+        if (formulaEl) {
+            if (bd && Number.isFinite(bd.combined_cosine)) {
+                const parts = [`Cosine ${bd.combined_cosine >= 0 ? '+' : ''}${Number(bd.combined_cosine).toFixed(4)}`];
+                if (Number.isFinite(bd.geometry_percent)) parts.push(`Structure ${formatMatchScore(bd.geometry_percent)}`);
+                if (Number.isFinite(bd.appearance_percent)) parts.push(`Appearance ${formatMatchScore(bd.appearance_percent)}`);
+                formulaEl.textContent = `${bd.formula ? `${bd.formula} · ` : ''}${parts.join(' · ')}`;
+                formulaEl.hidden = false;
+            } else {
+                formulaEl.textContent = '';
+                formulaEl.hidden = true;
+            }
+        }
+
         document.getElementById('scoreDiffNote').textContent = match.difference_note || '';
         document.getElementById('scorePhotoNote').textContent = match.photo_note || '';
 
@@ -170,7 +190,39 @@ export class DetailView {
             li.append(left, val);
             list.append(li);
         }
+    }
+
+    async openScoreModal(matchOverride = null, { rank = null, userProfile = null } = {}) {
+        const match = matchOverride || this.matches[this.activeIndex];
+        if (!match) return;
+        const req = ++this.landmarkReq;
+        const activeRank = rank ?? (this.activeIndex + 1);
+        const profile = userProfile || this.userProfile;
+
+        this.renderScoreModalContent(match);
         this.scoreDialog.showModal();
+
+        const needsLandmarks = Number.isInteger(match.entry_id)
+            && profile
+            && (!match.match_reasons || match.match_reasons.length <= 1)
+            && !match._landmarksResolved;
+        if (!needsLandmarks) return;
+
+        const resolved = await requestMatchLandmarks({
+            entryId: match.entry_id,
+            matchPercent: getMatchScore(match),
+            rank: activeRank,
+            userProfile: profile,
+        }).catch(() => null);
+
+        if (!resolved || req !== this.landmarkReq || !this.scoreDialog.open) return;
+        match._landmarksResolved = true;
+        if (resolved.has_landmarks && resolved.match_reasons?.length) {
+            match.reason_summary = resolved.reason_summary;
+            match.match_reasons = resolved.match_reasons;
+            match.difference_note = resolved.difference_note;
+            this.renderScoreModalContent(match);
+        }
     }
 
     async openShareModal(matchOverride = null, contextOverride = null) {
@@ -277,7 +329,7 @@ export class DetailView {
         ctx.fillStyle = '#111111';
         ctx.font = '600 52px "Hanken Grotesk", "Inter", sans-serif';
         ctx.textAlign = 'left';
-        ctx.fillText(score !== null ? `${score}%` : '--', margin, 958);
+        ctx.fillText(formatMatchScore(score), margin, 958);
 
         ctx.fillStyle = '#52514E';
         ctx.font = '400 16px "Hanken Grotesk", "Inter", sans-serif';

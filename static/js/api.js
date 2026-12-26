@@ -5,6 +5,30 @@ export function getMatchScore(match) {
     return Number.isFinite(score) && score >= 0 && score <= 100 ? score : null;
 }
 
+export function formatMatchScore(score) {
+    if (!Number.isFinite(score)) return '--';
+    if (score >= 99.95) return '100%';
+    return Number.isInteger(score) ? `${score}%` : `${Number(score).toFixed(1)}%`;
+}
+
+export async function requestMatchLandmarks({ entryId, matchPercent, rank, userProfile, signal } = {}) {
+    if (!Number.isInteger(entryId) || !userProfile) return null;
+    const response = await fetch('/match-landmarks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            entry_id: entryId,
+            match_percent: matchPercent,
+            rank,
+            user_profile: userProfile,
+        }),
+        signal,
+    });
+    if (!response.ok) return null;
+    const data = await response.json().catch(() => null);
+    return data?.success ? data : null;
+}
+
 export function getPortraitSources(match) {
     return [...new Set([
         match?.matched_image_url,

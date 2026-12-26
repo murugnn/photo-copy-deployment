@@ -247,6 +247,7 @@ def find_best_matches(
                 "oriented_rgb": oriented_rgb,
                 "primary_box": primary_box,
                 "extract_diag": extract_diag,
+                "query_vec": query_vec,
             }
         )
 
@@ -674,6 +675,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         oriented_rgb = match_ctx.get("oriented_rgb")
         primary_box = match_ctx.get("primary_box")
         extract_diag = match_ctx.get("extract_diag") or {}
+        query_vec = match_ctx.get("query_vec")
 
         cross_gender_applied = bool(match_ctx.get("cross_gender_applied", False))
         bundled_portraits = current_app.extensions["bundled_portraits"]
@@ -737,9 +739,26 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 cand_profile=cand_profiles.get(fname),
                 extract_diag=extract_diag,
             )
+            branches = (
+                idx.branch_similarities(query_vec, fname)
+                if (query_vec is not None and not use_legacy_pct)
+                else None
+            )
+            score_breakdown: dict[str, Any] = {
+                "combined_cosine": round(float(score_val), 4),
+                "mode": "cross_gender" if cross_gender_applied else "standard",
+                "formula": (
+                    "Gender-neutral cosine across centered facial features"
+                    if cross_gender_applied
+                    else f"{1.0 - STANDARD_SFACE_WEIGHT:.2f} × Facial geometry + {STANDARD_SFACE_WEIGHT:.2f} × Deep features"
+                ),
+            }
+            if branches:
+                score_breakdown.update(branches)
 
             top_matches.append(
                 {
+                    "entry_id": entry_idx,
                     "matched_image_url": img_url,
                     "share_image_url": share_url,
                     "original_image_url": original_url,
@@ -753,6 +772,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     "source": source_name,
                     "match_score": round(float(score_val), 6),
                     "match_percent": pct,
+                    "score_breakdown": score_breakdown,
                     "reason_summary": explanation["reason_summary"],
                     "match_reasons": explanation["match_reasons"],
                     "difference_note": explanation["difference_note"],
@@ -776,6 +796,10 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 "matched_source": best["source"],
                 "match_score": best["match_score"],
                 "match_percent": best["match_percent"],
+                "score_breakdown": best["score_breakdown"],
+                "user_landmark_profile": (
+                    {k: list(v) for k, v in user_profile.items()} if user_profile else None
+                ),
                 "reason_summary": best["reason_summary"],
                 "match_reasons": best["match_reasons"],
                 "difference_note": best["difference_note"],
@@ -791,6 +815,64 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         )
         response.cache_control.no_store = True
         return response
+
+    @app.route("/match-landmarks", methods=["POST"])
+    def match_landmarks_endpoint():
+        """Resolves exact 68-point facial region comparison on demand without blocking /find-match."""
+        idx: FaceIndex | None = current_app.extensions.get("face_index")
+        if idx is None or len(idx) == 0:
+            return jsonify({"success": False, "error": "Archive unavailable."}), 503
+
+        payload = request.get_json(silent=True) or {}
+        entry_id = payload.get("entry_id")
+        if not isinstance(entry_id, int) or entry_id < 0 or entry_id >= len(idx):
+            return jsonify({"success": False, "error": "Invalid celebrity entry."}), 404
+
+        raw_user_prof = payload.get("user_profile")
+        user_prof: dict[str, tuple[float, ...]] | None = None
+        if isinstance(raw_user_prof, dict):
+            parsed: dict[str, tuple[float, ...]] = {}
+            for key in ("eye_brow", "jaw_shape", "nose_mid", "mouth_lower"):
+                vals = raw_user_prof.get(key)
+                if isinstance(vals, list) and vals and all(isinstance(v, (int, float)) for v in vals):
+                    parsed[key] = tuple(float(v) for v in vals)
+            if parsed:
+                user_prof = parsed
+
+        fname = idx.filenames[entry_id]
+        bundled = current_app.extensions["bundled_portraits"].get(fname)
+        landmark_cache: _BoundedLRUCache = current_app.extensions["landmark_cache"]
+        cand_prof = (bundled or {}).get("landmarks") or landmark_cache.get(fname)
+
+        if cand_prof is None and user_prof is not None:
+            pipeline_obj: FacePipeline = current_app.extensions["face_pipeline"]
+            try:
+                if fname.startswith(("http://", "https://")):
+                    raw_bytes = _fetch_remote_bytes(fname, timeout=4.0, retries=0)
+                    c_rgb = load_image_rgb(io.BytesIO(raw_bytes), max_dimension=640)
+                else:
+                    c_rgb = load_image_rgb(
+                        os.path.join(os.path.abspath(current_app.config["DB_FOLDER"]), fname),
+                        max_dimension=640,
+                    )
+                c_det = pipeline_obj.detect_primary_face(c_rgb, allow_hog_fallback=False)
+                if c_det is not None:
+                    cand_prof = extract_landmark_profile(c_rgb, c_det[0])
+                    if cand_prof:
+                        landmark_cache.put(fname, cand_prof)
+            except (OSError, ValueError, Image.DecompressionBombError, cv2.error):
+                pass
+
+        match_percent = payload.get("match_percent", 0)
+        rank = payload.get("rank", 1)
+        expl = idx.explain_match(
+            filename=fname,
+            match_percent=match_percent,
+            rank=int(rank) if isinstance(rank, int) and rank >= 1 else 1,
+            user_profile=user_prof,
+            cand_profile=cand_prof,
+        )
+        return jsonify({"success": True, "has_landmarks": cand_prof is not None, **expl})
 
     return app
 

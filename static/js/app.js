@@ -1,14 +1,15 @@
 import { APP_CONFIG } from './config.js';
 import {
+    formatMatchScore,
     getMatchScore,
     getPortraitSources,
     preparePortraitBlob,
     requestCelebrityMatches,
-} from './api.js?v=9';
+} from './api.js?v=10';
 import { RibbonStage } from './ribbonStage.js';
 import { UploadController } from './uploadController.js?v=8';
 import { SpiralScene } from './spiral/SpiralScene.js';
-import { DetailView } from './detailView.js?v=9';
+import { DetailView } from './detailView.js?v=10';
 
 class PhotoCopyApp {
     constructor() {
@@ -26,6 +27,7 @@ class PhotoCopyApp {
         this.activeRequest = null;
         this.matches = [];
         this.activeMatchIndex = 0;
+        this.userLandmarkProfile = null;
         this.submittedPhoto = null;
         this.userPreviewDataUrl = null;
         this.sampleName = null;
@@ -96,7 +98,12 @@ class PhotoCopyApp {
         });
         document.getElementById('scoreInfoBtn').addEventListener('click', () => {
             const match = this.matches[this.activeMatchIndex];
-            if (match) this.detail.openScoreModal(match);
+            if (match) {
+                this.detail.openScoreModal(match, {
+                    rank: this.activeMatchIndex + 1,
+                    userProfile: this.userLandmarkProfile,
+                });
+            }
         });
         document.getElementById('spiralModeToggleBtn').addEventListener('click', () => {
             if (!this.submittedPhoto || this.spiralMode !== 'results') return;
@@ -156,6 +163,7 @@ class PhotoCopyApp {
         this.upload.clearPhoto();
         this.matches = [];
         this.activeMatchIndex = 0;
+        this.userLandmarkProfile = null;
         this.setView('home');
         this.ribbons.playEntrance({ skipDelay: false });
     }
@@ -226,6 +234,7 @@ class PhotoCopyApp {
     handleSearchSuccess(data, matches) {
         this.matches = (matches || []).slice(0, APP_CONFIG.topMatchesCount);
         this.activeMatchIndex = 0;
+        this.userLandmarkProfile = data.user_landmark_profile || null;
 
         if (data.preview_jpeg_base64) {
             this.userPreviewDataUrl = `data:image/jpeg;base64,${data.preview_jpeg_base64}`;
@@ -287,7 +296,7 @@ class PhotoCopyApp {
         document.getElementById('spiralRankLine').textContent = `Match ${padRank} / ${padTotal}`;
         document.getElementById('spiralMatchName').textContent = name;
         document.getElementById('spiralMatchSub').textContent = match.source || 'Public figure archive';
-        document.getElementById('spiralScoreNum').textContent = score !== null ? `${score}%` : '--';
+        document.getElementById('spiralScoreNum').textContent = formatMatchScore(score);
 
         const topBadge = document.getElementById('spiralTopBadge');
         if (topBadge) topBadge.hidden = !isTop;
@@ -306,7 +315,7 @@ class PhotoCopyApp {
         const single = total <= 1;
         document.getElementById('spiralPrevBtn').disabled = single || index <= 0;
         document.getElementById('spiralNextBtn').disabled = single || index >= total - 1;
-        this.srAnnouncement.textContent = `${isTop ? 'Top match. ' : ''}Match ${index + 1} of ${total}: ${name}${score !== null ? `, ${score}% similarity` : ''}.`;
+        this.srAnnouncement.textContent = `${isTop ? 'Top match. ' : ''}Match ${index + 1} of ${total}: ${name}${score !== null ? `, ${formatMatchScore(score)} similarity` : ''}.`;
 
         if (this.webglBroken) {
             this.fallbackGrid.querySelectorAll('.fallback-card').forEach((card, i) => {
@@ -339,6 +348,7 @@ class PhotoCopyApp {
         this.detail.open(this.matches, matchIndex, {
             userPreviewUrl: this.userPreviewDataUrl,
             sampleName: this.sampleName,
+            userProfile: this.userLandmarkProfile,
         });
         this.setView('detail');
     }
@@ -395,7 +405,7 @@ class PhotoCopyApp {
             n.textContent = idx === 0 ? `#1 ${match.display_name || 'Top match'}` : (match.display_name || `Match ${idx + 1}`);
             const p = document.createElement('span');
             const val = getMatchScore(match);
-            p.textContent = val !== null ? `${val}%` : '--';
+            p.textContent = formatMatchScore(val);
             meta.append(n, p);
 
             btn.append(img, meta);

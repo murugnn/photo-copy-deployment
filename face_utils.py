@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import threading
 import unicodedata
@@ -77,22 +78,24 @@ def _l2_normalize(arr: np.ndarray, axis: int = -1) -> np.ndarray:
     return arr / np.maximum(norm, 1e-9)
 
 
-def cosine_to_percent(sim: float, cross_gender: bool = False) -> int:
+def cosine_to_percent(sim: float, cross_gender: bool = False) -> float | int:
     """
-    Maps a mean-centered Dual-Engine cosine similarity in [-1, 1]
-    to a calibrated doppelgänger resemblance estimate in [15, 100].
+    Maps a Dual-Engine cosine similarity in [-1, 1] deterministically to an
+    exact calibrated resemblance percentage in [10, 100].
     """
-    if sim >= 0.95:
+    s = float(sim)
+    if s >= 0.95:
         return 100
-    floor = 42.0 if cross_gender else 35.0
-    if sim <= 0.0:
-        return int(max(15, round(floor + sim * 25.0)))
-    cap = 0.85 if cross_gender else 0.95
-    knee = 0.21 if cross_gender else 0.24
-    clamped = min(cap, float(sim))
-    norm = (clamped / (clamped + knee)) / (cap / (cap + knee))
-    pct = floor + (99.0 - floor) * norm
-    return int(round(min(99.0, max(15.0, pct))))
+    if s <= -0.5:
+        return 10.0
+    if s <= 0.0:
+        return round(max(10.0, 18.0 + s * 16.0), 1)
+    clamped = min(0.95, s)
+    s0 = 1.0 / (1.0 + math.exp(-7.6 * (0.0 - 0.228)))
+    s1 = 1.0 / (1.0 + math.exp(-7.6 * (0.95 - 0.228)))
+    sv = 1.0 / (1.0 + math.exp(-7.6 * (clamped - 0.228)))
+    pct = 18.0 + 81.4 * ((sv - s0) / (s1 - s0))
+    return round(min(99.9, max(18.0, pct)), 1)
 
 
 def legacy_distance_to_percent(dist: float) -> int:
@@ -1206,7 +1209,7 @@ class FaceIndex:
             if quality_scores is not None
             else np.full(len(self.filenames), 60.0, dtype=np.float32)
         )
-        self._quality_bonus = 0.012 * np.clip(self.quality_scores / 220.0, 0.0, 1.0)
+        self._quality_bonus = 1e-5 * np.clip(self.quality_scores / 220.0, 0.0, 1.0)
         self.mu_dlib = mu_dlib
         self.mu_sface = mu_sface
         self.w_dlib = float(w_dlib)
@@ -1595,19 +1598,73 @@ class FaceIndex:
             else:
                 similarities, _ = self._query_similarities(q)
 
-        ranks = similarities[indices] + self._quality_bonus[indices]
         if user_gender in GENDER_LIST:
-            affinity = np.fromiter(
-                (0.025 if self.genders[i] == user_gender else 0.0 for i in indices),
-                dtype=np.float32,
+            same_mask = np.fromiter(
+                (self.genders[i] == user_gender for i in indices),
+                dtype=bool,
                 count=len(indices),
             )
-            ranks += affinity
-        selected = self._rank_candidates(indices, similarities, ranks, top_k, diversity_threshold)
+            same_indices = indices[same_mask]
+            same_ranks = similarities[same_indices] + self._quality_bonus[same_indices]
+            selected = self._rank_candidates(same_indices, similarities, same_ranks, top_k, diversity_threshold)
+            if len(selected) < top_k:
+                other_indices = indices[~same_mask]
+                if len(other_indices) > 0:
+                    other_ranks = similarities[other_indices] + self._quality_bonus[other_indices]
+                    seen_names = {self.person_keys[self.filename_to_idx[fn]] for _, fn in selected if self.person_keys[self.filename_to_idx[fn]]}
+                    seen_vecs = [self.encodings[self.filename_to_idx[fn]] for _, fn in selected]
+                    fill = self._rank_candidates(other_indices, similarities, other_ranks, top_k, diversity_threshold)
+                    for sim_val, fn in fill:
+                        if len(selected) >= top_k:
+                            break
+                        if fn in {f for _, f in selected}:
+                            continue
+                        idx_f = self.filename_to_idx[fn]
+                        pk = self.person_keys[idx_f]
+                        if pk and pk in seen_names:
+                            continue
+                        if any(
+                            float(self.encodings[idx_f] @ ov) >= (max(diversity_threshold, 0.96) if pk else diversity_threshold)
+                            for ov in seen_vecs
+                        ):
+                            continue
+                        selected.append((sim_val, fn))
+                        seen_vecs.append(self.encodings[idx_f])
+                        if pk:
+                            seen_names.add(pk)
+        else:
+            ranks = similarities[indices] + self._quality_bonus[indices]
+            selected = self._rank_candidates(indices, similarities, ranks, top_k, diversity_threshold)
+
         if len(selected) < top_k and len(indices) < len(self):
             exact, _ = self._query_similarities(query_vec)
             return self.best_matches(query_vec, top_k, diversity_threshold, user_gender, exact)
         return selected
+
+    def branch_similarities(
+        self, query_vec: np.ndarray, filename: str
+    ) -> dict[str, float | int] | None:
+        """Computes exact normalized cosine similarities on the geometry and appearance branches."""
+        idx = self.filename_to_idx.get(filename)
+        if idx is None or self.engine_mode != "dual" or self.encodings.shape[1] != 256:
+            return None
+        q = np.asarray(query_vec, dtype=np.float32)
+        if q.shape[0] != 256:
+            return None
+        dl_q_norm = float(np.linalg.norm(q[:128]))
+        sf_q_norm = float(np.linalg.norm(q[128:]))
+        out: dict[str, float | int] = {}
+        if dl_q_norm > 1e-6:
+            dl_cand = _l2_normalize(self.encodings[idx, :128])
+            dl_cos = float(np.dot(dl_cand, q[:128] / dl_q_norm))
+            out["geometry_cosine"] = round(dl_cos, 4)
+            out["geometry_percent"] = cosine_to_percent(dl_cos)
+        if sf_q_norm > 1e-6:
+            sf_cand = _l2_normalize(self.encodings[idx, 128:])
+            sf_cos = float(np.dot(sf_cand, q[128:] / sf_q_norm))
+            out["appearance_cosine"] = round(sf_cos, 4)
+            out["appearance_percent"] = cosine_to_percent(sf_cos)
+        return out or None
 
     def cross_gender_matches(
         self,
@@ -1912,7 +1969,7 @@ def compare_landmark_profiles(
         if not u_vals or not c_vals or len(u_vals) != len(c_vals):
             continue
         diff = float(np.mean(np.abs(np.asarray(u_vals) - np.asarray(c_vals))))
-        pct = int(round(max(52.0, min(98.0, 100.0 * float(np.exp(-2.8 * diff))))))
+        pct = round(max(15.0, min(99.0, 100.0 * float(np.exp(-2.8 * diff)))), 1)
         qualifier = "Strong" if pct >= 88 else ("Noticeable" if pct >= 78 else "Moderate")
         results.append(
             {

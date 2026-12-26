@@ -1141,5 +1141,85 @@ def test_doppelganger_calibration_low_ram_neutral_and_p21_genders(tmp_path):
     assert genders_map == {"https://cdn.example.org/d.jpg": "Female"}
 
 
+def test_exact_score_calculation_monotonic_and_landmarks(tmp_path):
+    # Higher quality_score on a lower-similarity candidate must never invert ranking
+    q_dl, q_sf = _unit_vec(150), _unit_vec(151)
+    dl_best = _unit_vec(152) * 0.25 + q_dl * 0.95
+    dl_best /= np.linalg.norm(dl_best)
+    sf_best = _unit_vec(153) * 0.25 + q_sf * 0.95
+    sf_best /= np.linalg.norm(sf_best)
+
+    dl_mid = _unit_vec(154) * 0.45 + q_dl * 0.85
+    dl_mid /= np.linalg.norm(dl_mid)
+    sf_mid = _unit_vec(155) * 0.45 + q_sf * 0.85
+    sf_mid /= np.linalg.norm(sf_mid)
+
+    dl_low = _unit_vec(156) * 0.70 + q_dl * 0.65
+    dl_low /= np.linalg.norm(dl_low)
+    sf_low = _unit_vec(157) * 0.70 + q_sf * 0.65
+    sf_low /= np.linalg.norm(sf_low)
+
+    dl_mat = np.vstack([dl_low, dl_mid, dl_best])
+    sf_mat = np.vstack([sf_low, sf_mid, sf_best])
+    fused = fuse_embeddings(dl_mat, sf_mat)
+    idx = FaceIndex(
+        filenames=[
+            "https://cdn.example.org/low_sharp.jpg",
+            "https://cdn.example.org/mid_med.jpg",
+            "https://cdn.example.org/best_soft.jpg",
+        ],
+        fused_encodings=fused,
+        display_names=["Star C", "Star B", "Star A"],
+        genders=["Female", "Female", "Female"],
+        quality_scores=[220.0, 90.0, 15.0],
+    )
+
+    fake_pipeline = MagicMock()
+    fake_pipeline.has_yunet = True
+    fake_pipeline.has_sface = True
+    fake_pipeline.detect_primary_face.return_value = ((10, 70, 70, 10), None, 75.0)
+    fake_pipeline.extract_features.return_value = (
+        q_dl, q_sf, (10, 70, 70, 10), 75.0, None, np.zeros((100, 100, 3), dtype=np.uint8)
+    )
+    fake_net = MagicMock()
+    fake_net.forward.return_value = np.array([[0.05, 0.95]])
+
+    flask_app = app_module.create_app({
+        "TESTING": True,
+        "REMOTE_ONLY_DB": True,
+        "FACE_INDEX": idx,
+        "FACE_PIPELINE": fake_pipeline,
+        "GENDER_NET": fake_net,
+    })
+    c = flask_app.test_client()
+    r1 = c.post("/find-match", data={"file": (io.BytesIO(_make_jpeg_bytes()), "q.jpg"), "top_k": "3"}).get_json()
+    r2 = c.post("/find-match", data={"file": (io.BytesIO(_make_jpeg_bytes()), "q.jpg"), "top_k": "3"}).get_json()
+    assert r1["top_matches"] == r2["top_matches"]
+    assert [m["display_name"] for m in r1["top_matches"]] == ["Star A", "Star B", "Star C"]
+    scores = [m["match_score"] for m in r1["top_matches"]]
+    pcts = [m["match_percent"] for m in r1["top_matches"]]
+    assert all(scores[i] >= scores[i + 1] for i in range(len(scores) - 1))
+    assert all(pcts[i] >= pcts[i + 1] for i in range(len(pcts) - 1))
+
+    # Exact weighted cosine math matches branch components
+    bd = r1["top_matches"][0]["score_breakdown"]
+    reconstructed = 0.40 * bd["geometry_cosine"] + 0.60 * bd["appearance_cosine"]
+    assert abs(reconstructed - bd["combined_cosine"]) <= 2e-4
+
+    # On-demand landmark comparison resolves 4 region traits cleanly
+    u_prof = {"eye_brow": [0.45, 0.22, 0.30], "jaw_shape": [1.15, 0.72, 0.26], "nose_mid": [0.38, 0.44], "mouth_lower": [0.55, 0.26, 0.65]}
+    c_prof = {"eye_brow": (0.45, 0.22, 0.31), "jaw_shape": (1.28, 0.85, 0.35), "nose_mid": (0.39, 0.45), "mouth_lower": (0.56, 0.27, 0.66)}
+    with patch("app._fetch_remote_bytes", return_value=_make_jpeg_bytes(220, 220)), patch(
+        "app.extract_landmark_profile", return_value=c_prof
+    ):
+        lm_res = c.post(
+            "/match-landmarks",
+            json={"entry_id": 2, "match_percent": pcts[0], "rank": 1, "user_profile": u_prof},
+        ).get_json()
+    assert lm_res["success"] is True
+    assert lm_res["has_landmarks"] is True
+    assert len(lm_res["match_reasons"]) == 4
+
+
 
 

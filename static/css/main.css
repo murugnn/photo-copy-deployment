@@ -1219,6 +1219,17 @@ button:active:enabled { transform: scale(0.985); }
     color: var(--text-primary);
 }
 
+.score-formula-note {
+    padding: 8px 11px;
+    border-radius: 10px;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-subtle);
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    line-height: 1.45;
+    color: var(--text-secondary);
+}
+
 .camera-dialog {
     --camera-paper: var(--bg-primary);
     --camera-line: rgba(246, 245, 242, 0.23);
