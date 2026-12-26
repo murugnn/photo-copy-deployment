@@ -27,10 +27,13 @@ export class UploadController {
         this.modeHint = document.getElementById('modeHint');
 
         this.cameraModal = document.getElementById('cameraModal');
+        this.cameraTitle = document.getElementById('cameraModalTitle');
         this.video = document.getElementById('webcamVideo');
         this.cameraStatus = document.getElementById('cameraStatus');
         this.snapBtn = document.getElementById('snapBtn');
         this.snapshotCanvas = document.getElementById('snapshotCanvas');
+        this.useCameraPhotoBtn = document.getElementById('useCameraPhotoBtn');
+        this.cameraPhoto = null;
 
         this.onSubmitPhoto = onSubmitPhoto;
         this.onBackToGallery = onBackToGallery;
@@ -77,14 +80,28 @@ export class UploadController {
             document.getElementById(id).addEventListener('click', () => this.openCamera());
         }
         document.getElementById('closeCameraX').addEventListener('click', () => this.cameraModal.close());
-        document.getElementById('cancelCameraBtn').addEventListener('click', () => this.cameraModal.close());
+        for (const id of ['retakeCameraBtn', 'retryCameraBtn']) {
+            document.getElementById(id).addEventListener('click', () => this.startCamera());
+        }
+        document.getElementById('cameraUploadBtn').addEventListener('click', () => {
+            this.cameraModal.close();
+            this.fileInput.click();
+        });
         this.snapBtn.addEventListener('click', () => this.captureFrame());
-        this.cameraModal.addEventListener('close', () => this.stopCamera());
+        this.useCameraPhotoBtn.addEventListener('click', () => {
+            const photo = this.cameraPhoto;
+            if (!photo) return;
+            this.cameraModal.close();
+            this.selectBlob(photo, 'Camera portrait.jpg');
+        });
+        this.cameraModal.addEventListener('close', () => {
+            if (!this.cameraModal.open) this.clearCamera();
+        });
         this.cameraModal.addEventListener('click', (e) => {
             if (e.target === this.cameraModal) this.cameraModal.close();
         });
         window.addEventListener('pagehide', () => {
-            this.stopCamera();
+            this.clearCamera();
             if (this.cameraModal.open) this.cameraModal.close();
         });
 
@@ -245,66 +262,97 @@ export class UploadController {
         });
     }
 
-    async openCamera() {
-        if (!navigator.mediaDevices?.getUserMedia) {
-            this.showError('Camera capture requires HTTPS or localhost. Choose a photograph instead.');
-            return;
-        }
-        const req = ++this.cameraReq;
-        this.snapBtn.disabled = true;
-        this.cameraStatus.hidden = false;
-        this.cameraStatus.textContent = 'Waiting for camera permission…';
+    openCamera() {
+        if (this.cameraModal.open) return;
+        this.clearError();
+        this.setCameraState('loading', 'Waiting for camera access…');
         this.cameraModal.showModal();
+        this.startCamera();
+    }
+
+    setCameraState(state, message) {
+        this.cameraModal.dataset.cameraState = state;
+        this.cameraTitle.textContent = state === 'review' ? 'Review portrait' : 'Take a portrait';
+        this.cameraStatus.textContent = message;
+        this.snapBtn.disabled = state !== 'live';
+    }
+
+    async startCamera() {
+        this.clearCamera();
+        this.setCameraState('loading', 'Waiting for camera access…');
+        const req = this.cameraReq;
         try {
             const stream = await navigator.mediaDevices.getUserMedia({
                 video: { facingMode: 'user', width: { ideal: 960 } },
                 audio: false,
             });
             if (!this.cameraModal.open || req !== this.cameraReq) {
-                stream.getTracks().forEach((t) => t.stop());
+                stream.getTracks().forEach((track) => track.stop());
                 return;
             }
             this.video.srcObject = stream;
             await this.video.play();
-            if (req === this.cameraReq) {
-                const ready = Boolean(this.video.videoWidth);
-                this.snapBtn.disabled = !ready;
-                this.cameraStatus.hidden = ready;
-                if (!ready) this.cameraStatus.textContent = 'No camera stream detected.';
-            }
+            if (!this.cameraModal.open || req !== this.cameraReq) return;
+            if (!this.video.videoWidth) throw new Error('No camera frames received');
+            stream.getVideoTracks()[0]?.addEventListener('ended', () => {
+                if (req === this.cameraReq && this.cameraModal.open) {
+                    this.clearCamera();
+                    this.setCameraState('unavailable', 'The camera stopped. Try again or upload a photo.');
+                }
+            }, { once: true });
+            this.setCameraState('live', 'Center your face in the frame.');
         } catch {
             if (req === this.cameraReq && this.cameraModal.open) {
-                this.cameraModal.close();
-                this.showError('Camera access was blocked or unavailable. Choose a photo file instead.');
+                this.clearCamera();
+                this.setCameraState('unavailable', 'Camera access is unavailable. Check your browser permissions or upload a photo.');
             }
         }
     }
 
     stopCamera() {
         this.cameraReq += 1;
-        this.video.srcObject?.getTracks().forEach((t) => t.stop());
+        this.video.srcObject?.getTracks().forEach((track) => track.stop());
         this.video.srcObject = null;
         this.snapBtn.disabled = true;
     }
 
+    clearCamera() {
+        this.stopCamera();
+        this.cameraPhoto = null;
+        this.snapshotCanvas.width = 0;
+    }
+
     async captureFrame() {
-        if (!this.video.videoWidth || !this.video.videoHeight) return;
-        const scale = Math.min(1, APP_CONFIG.imageMaxDimension / Math.max(this.video.videoWidth, this.video.videoHeight));
-        this.snapshotCanvas.width = Math.round(this.video.videoWidth * scale);
-        this.snapshotCanvas.height = Math.round(this.video.videoHeight * scale);
-        const ctx = this.snapshotCanvas.getContext('2d');
-        ctx.translate(this.snapshotCanvas.width, 0);
-        ctx.scale(-1, 1);
-        ctx.drawImage(this.video, 0, 0, this.snapshotCanvas.width, this.snapshotCanvas.height);
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        this.cameraModal.close();
+        const { videoWidth, videoHeight, clientWidth, clientHeight } = this.video;
+        if (this.snapBtn.disabled || !videoWidth || !videoHeight || !clientWidth || !clientHeight) return;
+
+        // Match the centered, mirrored crop shown by object-fit: cover in the viewfinder.
+        const frameRatio = clientWidth / clientHeight;
+        const cropWidth = Math.min(videoWidth, videoHeight * frameRatio);
+        const cropHeight = Math.min(videoHeight, videoWidth / frameRatio);
+        const scale = Math.min(1, APP_CONFIG.imageMaxDimension / Math.max(cropWidth, cropHeight));
+        this.snapshotCanvas.width = Math.round(cropWidth * scale);
+        this.snapshotCanvas.height = Math.round(cropHeight * scale);
+        let req = this.cameraReq;
         try {
+            const ctx = this.snapshotCanvas.getContext('2d');
+            const { width, height } = this.snapshotCanvas;
+            ctx.setTransform(-1, 0, 0, 1, width, 0);
+            ctx.drawImage(this.video, (videoWidth - cropWidth) / 2, (videoHeight - cropHeight) / 2,
+                cropWidth, cropHeight, 0, 0, width, height);
+
+            this.stopCamera();
+            req = this.cameraReq;
+            this.setCameraState('encoding', 'Preparing your portrait…');
             const blob = await canvasToJpegBlob(this.snapshotCanvas);
-            this.snapshotCanvas.width = 0;
-            await this.selectBlob(blob, 'Camera portrait.jpg', null);
+            if (!this.cameraModal.open || req !== this.cameraReq) return;
+            this.cameraPhoto = blob;
+            this.setCameraState('review', 'Use this portrait or take another.');
+            this.useCameraPhotoBtn.focus({ preventScroll: true });
         } catch {
-            this.snapshotCanvas.width = 0;
-            this.showError('Could not capture portrait. Try uploading a photo.');
+            if (!this.cameraModal.open || req !== this.cameraReq) return;
+            this.clearCamera();
+            this.setCameraState('unavailable', 'Could not capture the portrait. Try again or upload a photo.');
         }
     }
 }

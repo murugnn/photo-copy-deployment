@@ -38,3 +38,7 @@ PhotoCopy pairs a photography-first alabaster editorial composition inspired by 
 2. **Bounded 10-Match Light Spiral (`#spiralStage`):** Transitions from a smooth archive search helix into a finite `<= 10` match helix starting strictly at Match `#1` (`Highest similarity`) at the apex with nothing above it. Celebrity captions sit above the active portrait frame while `Compare`, `Share`, `< / >` navigation, and `Similarity · Why we matched (i)` sit centered below it with clear bottom corners. Includes GSAP `Observer` scroll/drag physics, texture load fade-in (`uTexBlend`), and automatic 2D fallback when WebGL is unavailable.
 3. **Side-by-Side Detail & Poster Export (`#detailStage`):** Two-column uncropped portrait comparison fitted within one screen on both desktop and mobile (`360px`–`1920px`), paired with plain-language physical feature breakdowns (`Eye & Brow Frame`, `Jaw & Face Contour`, `Nose & Mid-Face`, `Mouth & Lower Third`) and a `960×1080` downloadable JPG comparison poster.
 4. **Global Attribution Bar:** Centered bottom pill linking to [S Murugan](https://murugnn.vercel.app/) and [Buy Me a Coffee](https://buymeacoffee.com/murugnn9d) across Home, Spiral, and Detail states.
+
+## Camera
+
+The viewfinder fills the phone screen and adapts to landscape. Safe-area padding keeps the close button and shutter reachable. The mirrored image fills the frame, with white corner guides to help center the face. After capture, the same viewfinder holds the still for review, with Retake and Use photo. The selected photo uses the framing shown in the live view.

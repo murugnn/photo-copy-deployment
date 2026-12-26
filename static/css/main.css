@@ -1133,32 +1133,190 @@ button:active:enabled { transform: scale(0.985); }
     color: var(--text-primary);
 }
 
-.camera-box {
-    position: relative;
-    aspect-ratio: 4 / 3;
-    border-radius: var(--radius-media);
+.camera-dialog {
+    --camera-paper: var(--bg-primary);
+    --camera-line: rgba(246, 245, 242, 0.23);
+    width: min(560px, calc(100% - 32px));
+    height: min(730px, calc(100dvh - 32px));
+    max-height: none;
     overflow: hidden;
-    background: var(--surface-elevated);
-    border: 1px solid var(--border-subtle);
+    color: var(--camera-paper);
+    background: var(--text-primary);
+    border-color: var(--camera-line);
+}
+
+.camera-dialog::backdrop {
+    background: rgba(17, 17, 17, 0.65);
+    backdrop-filter: none;
+}
+
+.camera-layout {
+    display: grid;
+    grid-template: "head" auto "view" minmax(0, 1fr) "controls" auto / minmax(0, 1fr);
+    height: 100%;
+}
+
+.camera-head {
+    grid-area: head;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 18px;
+    border-bottom: 1px solid var(--camera-line);
+}
+
+.camera-head h2 {
+    font-size: clamp(1.12rem, 4vw, 1.4rem);
+    font-weight: 600;
+    letter-spacing: -0.03em;
+}
+
+.camera-close {
     display: grid;
     place-items: center;
+    flex: none;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 1px solid var(--camera-line);
+    border-radius: 50%;
+    background: transparent;
+}
+
+.camera-dialog :focus-visible { outline-color: var(--camera-paper); }
+.camera-close:hover, .camera-secondary:hover { background: rgba(246, 245, 242, 0.1); }
+
+.camera-box {
+    position: relative;
+    grid-area: view;
+    overflow: hidden;
+    background: #0b0b0b;
+}
+
+.camera-box video, .camera-box canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: none;
 }
 
 .camera-box video {
-    width: 100%;
-    height: 100%;
     object-fit: cover;
     transform: scaleX(-1);
 }
 
-.camera-status {
+.camera-box canvas { object-fit: contain; }
+[data-camera-state="loading"] video,
+[data-camera-state="live"] video,
+[data-camera-state="encoding"] canvas,
+[data-camera-state="review"] canvas { display: block; }
+
+.camera-guide {
+    display: none;
     position: absolute;
-    padding: 10px 14px;
-    border-radius: var(--radius-pill);
-    background: rgba(255, 255, 255, 0.92);
+    inset: 0;
+    margin: auto;
+    height: min(68%, 350px);
+    width: min(65%, 252px);
+    pointer-events: none;
+    filter: drop-shadow(0 1px 2px rgba(17, 17, 17, 0.75));
+}
+
+[data-camera-state="live"] .camera-guide { display: block; }
+.camera-guide span {
+    position: absolute;
+    width: 20px;
+    height: 20px;
+    border: 0 solid var(--camera-paper);
+}
+.camera-guide span:nth-child(1) { top: 0; left: 0; border-width: 2px 0 0 2px; border-top-left-radius: 6px; }
+.camera-guide span:nth-child(2) { top: 0; right: 0; border-width: 2px 2px 0 0; border-top-right-radius: 6px; }
+.camera-guide span:nth-child(3) { bottom: 0; left: 0; border-width: 0 0 2px 2px; border-bottom-left-radius: 6px; }
+.camera-guide span:nth-child(4) { bottom: 0; right: 0; border-width: 0 2px 2px 0; border-bottom-right-radius: 6px; }
+
+.camera-footer {
+    grid-area: controls;
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    gap: 9px;
+    padding: 12px 18px 16px;
+    border-top: 1px solid var(--camera-line);
+}
+
+.camera-status {
+    text-align: center;
+    line-height: 1.3;
+    font-size: 0.9375rem;
+    text-wrap: balance;
+}
+
+.camera-actions {
+    display: grid;
+    place-items: center;
+    min-height: 70px;
+}
+
+.camera-shutter {
+    position: relative;
+    height: 70px;
+    width: 70px;
+    padding: 0;
+    border: 2px solid var(--camera-paper);
+    border-radius: 50%;
+    background: transparent;
+}
+.camera-shutter::after {
+    content: "";
+    position: absolute;
+    inset: 5px;
+    border-radius: inherit;
+    background: var(--camera-paper);
+}
+.camera-shutter:active:enabled { transform: scale(0.94); }
+
+.camera-review-actions, .camera-error-actions { display: none; gap: 10px; }
+[data-camera-state="review"] .camera-review-actions,
+[data-camera-state="unavailable"] .camera-error-actions { display: flex; flex-wrap: wrap; justify-content: center; }
+.camera-dialog:not([data-camera-state="loading"]):not([data-camera-state="live"]) .camera-shutter { display: none; }
+
+.camera-dialog .pill-btn { min-height: 46px; }
+.camera-primary {
+    background: var(--camera-paper);
     color: var(--text-primary);
-    font-size: 0.85rem;
-    box-shadow: 0 4px 12px rgba(17, 17, 17, 0.08);
+}
+.camera-primary:hover { background: var(--bg-secondary); }
+.camera-secondary { background: transparent; border-color: var(--camera-line); }
+
+@media (max-width: 640px) and (orientation: portrait), (pointer: coarse) and (max-height: 540px) and (orientation: landscape) {
+    .camera-dialog {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        max-width: none;
+        height: 100dvh;
+        margin: 0;
+        border: 0;
+        border-radius: 0;
+    }
+    .camera-head {
+        padding-top: max(10px, env(safe-area-inset-top));
+        padding-inline: max(18px, env(safe-area-inset-left)) max(18px, env(safe-area-inset-right));
+    }
+    .camera-footer {
+        padding-bottom: max(16px, env(safe-area-inset-bottom));
+        padding-inline: max(18px, env(safe-area-inset-left)) max(18px, env(safe-area-inset-right));
+    }
+}
+
+@media (pointer: coarse) and (max-height: 540px) and (orientation: landscape) {
+    .camera-layout {
+        grid-template: "view head" auto "view controls" minmax(0, 1fr) / minmax(0, 1fr) minmax(175px, 30%);
+    }
+    .camera-head { padding: 10px max(12px, env(safe-area-inset-right)) 10px 12px; }
+    .camera-footer { border-top: 0; padding-inline: 12px max(12px, env(safe-area-inset-right)); }
 }
 
 .poster-canvas {

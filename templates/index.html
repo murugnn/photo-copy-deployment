@@ -28,11 +28,11 @@
     <link rel="icon" href="{{ url_for('static', filename='studio/mark.svg', v=4) }}" type="image/svg+xml">
     <link rel="preload" href="{{ url_for('static', filename='fonts/hanken-grotesk-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css', v=6) }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css', v=6) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css', v=7) }}">
     <script src="{{ url_for('static', filename='vendor/gsap/gsap.min.js') }}" defer></script>
     <script src="{{ url_for('static', filename='vendor/gsap/Observer.min.js') }}" defer></script>
     <script id="initialGalleryData" type="application/json">{{ initial_gallery | tojson }}</script>
-    <script type="module" src="{{ url_for('static', filename='js/app.js', v=6) }}"></script>
+    <script type="module" src="{{ url_for('static', filename='js/app.js', v=7) }}"></script>
 </head>
 <body>
     <a class="skip-link" href="#studioStage">Skip to portrait finder</a>
@@ -276,21 +276,31 @@
     </main>
 
     <!-- Dialogs -->
-    <dialog class="cosmos-dialog" id="cameraModal" aria-labelledby="cameraModalTitle">
-        <div class="dialog-body">
-            <div class="dialog-head">
-                <h2 id="cameraModalTitle">Capture portrait</h2>
-                <button class="icon-pill-btn" id="closeCameraX" type="button" aria-label="Close camera">{{ icon('close', 18) }}</button>
-            </div>
+    <dialog class="cosmos-dialog camera-dialog" id="cameraModal" aria-labelledby="cameraModalTitle" data-camera-state="loading">
+        <div class="camera-layout">
+            <header class="camera-head">
+                <h2 id="cameraModalTitle">Take a portrait</h2>
+                <button class="camera-close" id="closeCameraX" type="button" aria-label="Close camera" autofocus>{{ icon('close', 22) }}</button>
+            </header>
             <div class="camera-box">
                 <video id="webcamVideo" autoplay playsinline muted aria-label="Live camera preview"></video>
-                <p class="camera-status" id="cameraStatus" role="status">Waiting for camera permission…</p>
+                <canvas id="snapshotCanvas" role="img" aria-label="Captured portrait"></canvas>
+                <div class="camera-guide" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
             </div>
-            <canvas id="snapshotCanvas" hidden></canvas>
-            <div class="detail-btn-group">
-                <button class="pill-btn pill-btn-primary" id="snapBtn" type="button" disabled>Take photo</button>
-                <button class="pill-btn pill-btn-secondary" id="cancelCameraBtn" type="button">Cancel</button>
-            </div>
+            <footer class="camera-footer">
+                <p class="camera-status" id="cameraStatus" role="status"></p>
+                <div class="camera-actions">
+                    <button class="camera-shutter" id="snapBtn" type="button" aria-label="Take photo" disabled></button>
+                    <div class="camera-review-actions">
+                        <button class="pill-btn camera-secondary" id="retakeCameraBtn" type="button">Retake</button>
+                        <button class="pill-btn camera-primary" id="useCameraPhotoBtn" type="button">Use photo {{ icon('arrow-right', 16) }}</button>
+                    </div>
+                    <div class="camera-error-actions">
+                        <button class="pill-btn camera-secondary" id="retryCameraBtn" type="button">Try again</button>
+                        <button class="pill-btn camera-primary" id="cameraUploadBtn" type="button">Upload photo {{ icon('upload', 16) }}</button>
+                    </div>
+                </div>
+            </footer>
         </div>
     </dialog>
 

@@ -6,7 +6,7 @@ import {
     requestCelebrityMatches,
 } from './api.js';
 import { RibbonStage } from './ribbonStage.js';
-import { UploadController } from './uploadController.js';
+import { UploadController } from './uploadController.js?v=7';
 import { SpiralScene } from './spiral/SpiralScene.js';
 import { DetailView } from './detailView.js';
 
