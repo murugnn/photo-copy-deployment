@@ -199,7 +199,7 @@ def find_best_matches(
         return (
             [],
             None,
-            "No face found. Try a well-lit, front-facing photo of one person.",
+            "No human face found. Please upload a clear photo of a person — animals and non-human subjects aren't supported.",
             200,
         )
 

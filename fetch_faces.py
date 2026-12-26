@@ -482,7 +482,9 @@ def _is_dominant_single_face(pipeline: FacePipeline, rgb_check, min_box_size: in
     if min(h, w) < 160:
         return False, None
 
-    det = pipeline.detect_primary_face(rgb_check, min_box_size=min_box_size, allow_hog_fallback=False)
+    det = pipeline.detect_primary_face(
+        rgb_check, min_box_size=min_box_size, allow_hog_fallback=False, require_human=True
+    )
     if det is None:
         return False, None
 

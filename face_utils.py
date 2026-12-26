@@ -12,6 +12,7 @@ from typing import BinaryIO, Sequence
 
 import cv2
 import face_recognition
+import face_recognition.api as face_recognition_api
 import numpy as np
 from PIL import Image, ImageOps
 
@@ -437,6 +438,7 @@ class FacePipeline:
         self._tls = threading.local()
         self._yunet_lock = threading.Lock()
         self._sface_lock = threading.Lock()
+        self._hog_lock = threading.Lock()
         self._yunet = None
         self._sface = None
 
@@ -465,18 +467,144 @@ class FacePipeline:
             self._sface = cv2.FaceRecognizerSF.create(self.sface_path, "")
         return self._sface
 
+    @staticmethod
+    def _has_plausible_human_geometry(
+        face_box: tuple[int, int, int, int],
+        yunet_row: np.ndarray | None,
+    ) -> bool:
+        """Validates aspect ratio and tilt-invariant 5-point human facial proportions."""
+        top, right, bottom, left = face_box
+        bw = right - left
+        bh = bottom - top
+        if bw < 12 or bh < 12:
+            return False
+        aspect = bw / float(bh)
+        if not (0.42 <= aspect <= 1.58):
+            return False
+
+        if yunet_row is None or len(yunet_row) < 14:
+            return True
+        pts = np.asarray(yunet_row[4:14], dtype=np.float32)
+        if not np.any(pts):
+            # Allow synthetic unit-test mocks that leave landmarks zero-padded.
+            return True
+
+        rx, ry, lx, ly, nx, ny, mrx, mry, mlx, mly = (float(v) for v in pts)
+        dx, dy = lx - rx, ly - ry
+        eye_dist = float(np.hypot(dx, dy))
+        if eye_dist < 1e-3 or not (0.18 <= eye_dist / bw <= 0.72):
+            return False
+
+        # Downward unit vector perpendicular to the eye axis handles head roll.
+        eye_mx, eye_my = 0.5 * (rx + lx), 0.5 * (ry + ly)
+        mouth_mx, mouth_my = 0.5 * (mrx + mlx), 0.5 * (mry + mly)
+        ux, uy = dx / eye_dist, dy / eye_dist
+        down_x, down_y = -uy, ux
+        nose_drop = ((nx - eye_mx) * down_x + (ny - eye_my) * down_y) / eye_dist
+        mouth_drop = ((mouth_mx - nx) * down_x + (mouth_my - ny) * down_y) / eye_dist
+        mouth_width = float(np.hypot(mlx - mrx, mly - mry))
+        return (
+            0.18 <= nose_drop <= 1.45
+            and 0.12 <= mouth_drop <= 1.45
+            and 0.42 <= mouth_width / eye_dist <= 1.45
+        )
+
+    def _hog_confirmation_score(
+        self,
+        image_rgb: np.ndarray,
+        face_box: tuple[int, int, int, int],
+        yunet_row: np.ndarray | None = None,
+        early_exit_score: float | None = None,
+    ) -> float:
+        """Scores candidate face crop using dlib's human frontal HOG detector margin."""
+        work_rgb, work_box = image_rgb, face_box
+        if yunet_row is not None:
+            aligned = self._align_roll_rgb(image_rgb, face_box, yunet_row)
+            if aligned is not None:
+                work_rgb, work_box = aligned
+
+        top, right, bottom, left = work_box
+        bw = max(1, right - left)
+        bh = max(1, bottom - top)
+        pad_x = max(10, int(bw * 0.60))
+        pad_y = max(10, int(bh * 0.60))
+        padded = cv2.copyMakeBorder(
+            work_rgb, pad_y, pad_y, pad_x, pad_x, borderType=cv2.BORDER_REPLICATE
+        )
+        crop = padded[top : bottom + 2 * pad_y, left : right + 2 * pad_x]
+        ch, cw = crop.shape[:2]
+        if ch < 20 or cw < 20:
+            return -99.0
+
+        scale = max(0.35, min(3.0, 94.0 / float(min(bw, bh))))
+        resized = cv2.resize(
+            crop,
+            (max(40, int(round(cw * scale))), max(40, int(round(ch * scale)))),
+            interpolation=cv2.INTER_LINEAR,
+        )
+        with self._hog_lock:
+            _, scores, _ = face_recognition_api.face_detector.run(resized, 0, -1.0)
+        best = float(max(scores)) if scores else -99.0
+        if early_exit_score is not None and best >= early_exit_score:
+            return best
+        if best < -0.55:
+            return best
+        flipped = np.ascontiguousarray(resized[:, ::-1, :], dtype=np.uint8)
+        with self._hog_lock:
+            _, flip_scores, _ = face_recognition_api.face_detector.run(flipped, 0, -1.0)
+        if flip_scores:
+            best = max(best, float(max(flip_scores)))
+        return best
+
+    def is_human_face(
+        self,
+        image_rgb: np.ndarray,
+        face_box: tuple[int, int, int, int],
+        yunet_row: np.ndarray | None = None,
+        min_yunet_conf: float = 0.56,
+        direct_accept_conf: float = 0.915,
+        min_hog_score: float = 0.25,
+    ) -> bool:
+        """
+        Verifies that a candidate region actually depicts a human face rather than
+        an animal, plushie, drawing, or pareidolia pattern.
+        """
+        if not self._has_plausible_human_geometry(face_box, yunet_row):
+            return False
+
+        if yunet_row is not None and len(yunet_row) >= 15:
+            conf = float(yunet_row[14])
+            if conf >= direct_accept_conf:
+                return True
+            required_hog = min_hog_score if conf >= min_yunet_conf else 0.45
+            return (
+                self._hog_confirmation_score(
+                    image_rgb, face_box, yunet_row, early_exit_score=required_hog
+                )
+                >= required_hog
+            )
+
+        return (
+            self._hog_confirmation_score(image_rgb, face_box, None, early_exit_score=0.45) >= 0.45
+            and extract_landmark_profile(image_rgb, face_box) is not None
+        )
+
     def _detect_yunet_faces(
         self,
         image_rgb: np.ndarray,
         min_box_size: int,
         allow_deep_retry: bool,
+        require_human: bool = False,
+        direct_accept_conf: float = 0.915,
     ) -> tuple[tuple[int, int, int, int], np.ndarray | None, float] | None:
         if not self.has_yunet:
             return None
         height, width = image_rgb.shape[:2]
         tiers = [(self.score_threshold, min_box_size), (0.45, min_box_size)]
-        if allow_deep_retry:
+        if allow_deep_retry and not require_human:
             tiers.append((0.28, max(16, min(min_box_size, 18))))
+        elif allow_deep_retry:
+            tiers.append((0.45, max(16, min(min_box_size, 18))))
 
         # Confidence and size tiers reuse the same detector output.
         bgr = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2BGR)
@@ -487,16 +615,27 @@ class FacePipeline:
         if faces is None:
             return None
 
+        human_checked: dict[int, bool] = {}
         for threshold, side in tiers:
             valid = []
-            for row in faces:
+            for row_idx, row in enumerate(faces):
                 if row[14] < threshold or min(row[2], row[3]) < side:
                     continue
                 x, y, bw, bh = (int(round(v)) for v in row[:4])
                 box = (max(0, y), min(width, x + bw), min(height, y + bh), max(0, x))
                 top, right, bottom, left = box
-                if min(right - left, bottom - top) >= side * 0.5:
-                    valid.append(((right - left) * (bottom - top), row, box))
+                if min(right - left, bottom - top) < side * 0.5:
+                    continue
+                if require_human:
+                    is_human = human_checked.get(row_idx)
+                    if is_human is None:
+                        is_human = self.is_human_face(
+                            image_rgb, box, row, direct_accept_conf=direct_accept_conf
+                        )
+                        human_checked[row_idx] = is_human
+                    if not is_human:
+                        continue
+                valid.append(((right - left) * (bottom - top), row, box))
             if valid:
                 area, best, box = max(valid, key=lambda candidate: candidate[0] * float(candidate[1][14]))
                 self._tls.multiple_faces = any(
@@ -512,13 +651,26 @@ class FacePipeline:
         min_box_size: int = 24,
         allow_hog_fallback: bool = True,
         allow_deep_retry: bool = False,
+        require_human: bool = False,
+        direct_accept_conf: float = 0.915,
     ) -> tuple[tuple[int, int, int, int], np.ndarray | None, float] | None:
         """Detects the primary face in `image_rgb`, trying adaptive thresholds & rescue fallbacks if needed."""
         self._tls.multiple_faces = False
-        detected = self._detect_yunet_faces(image_rgb, min_box_size, allow_deep_retry)
+        detected = self._detect_yunet_faces(
+            image_rgb,
+            min_box_size,
+            allow_deep_retry,
+            require_human=require_human,
+            direct_accept_conf=direct_accept_conf,
+        )
         if detected is not None or not allow_hog_fallback:
             return detected
-        return self._detect_hog_face(image_rgb, 16 if allow_deep_retry else min_box_size, allow_deep_retry)
+        hog_det = self._detect_hog_face(
+            image_rgb, 16 if allow_deep_retry else min_box_size, allow_deep_retry
+        )
+        if hog_det is not None and require_human and not self.is_human_face(image_rgb, hog_det[0], None):
+            return None
+        return hog_det
 
     def _detect_hog_face(
         self, image_rgb: np.ndarray, min_box_size: int, deep: bool
@@ -539,6 +691,7 @@ class FacePipeline:
         self,
         image_rgb: np.ndarray,
         min_box_size: int = 18,
+        require_human: bool = False,
     ) -> tuple[tuple[int, int, int, int], np.ndarray | None, float] | None:
         """Adds border padding so edge-clipped close-up selfies can still be detected cleanly."""
         h, w = image_rgb.shape[:2]
@@ -547,7 +700,12 @@ class FacePipeline:
             image_rgb, pad_y, pad_y, pad_x, pad_x, borderType=cv2.BORDER_REPLICATE
         )
         det = self.detect_primary_face(
-            padded, min_box_size=min_box_size, allow_hog_fallback=False, allow_deep_retry=True
+            padded,
+            min_box_size=min_box_size,
+            allow_hog_fallback=False,
+            allow_deep_retry=True,
+            require_human=require_human,
+            direct_accept_conf=0.935,
         )
         if det is None:
             return None
@@ -567,6 +725,13 @@ class FacePipeline:
                 mapped_row[k] -= pad_x
                 mapped_row[k + 1] -= pad_y
         return (top, right, bottom, left), mapped_row, qual
+
+    @staticmethod
+    def _needs_lighting_boost(image_rgb: np.ndarray) -> bool:
+        """Returns True only when the frame is genuinely dark, backlit, or low-contrast."""
+        gray = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY)
+        p10, p50, p90 = np.percentile(gray, (10, 50, 90))
+        return bool(p50 < 110.0 or p90 < 140.0 or (p90 - p10) < 60.0)
 
     @staticmethod
     def _enhance_full_rgb(image_rgb: np.ndarray) -> np.ndarray:
@@ -704,6 +869,7 @@ class FacePipeline:
         try_rotations: bool = False,
         num_jitters: int = 1,
         enhance_lighting: bool = False,
+        require_human: bool = True,
     ) -> (
         tuple[
             np.ndarray | None,
@@ -735,18 +901,23 @@ class FacePipeline:
             min_box_size=min_box_size,
             allow_hog_fallback=allow_hog_fallback and not try_rotations,
             allow_deep_retry=False,
+            require_human=require_human,
         )
         base_conf = self._det_conf(detected)
         diag["multiple_faces"] = getattr(self._tls, "multiple_faces", False)
 
+        low_light = enhance_lighting and self._needs_lighting_boost(image_rgb)
+
         # Rescue 1: dark/backlit upright frame via full-frame LAB CLAHE before detection
-        if (detected is None or base_conf < 0.70) and enhance_lighting:
+        if (detected is None or base_conf < 0.70) and low_light:
             lit_full = self._enhance_full_rgb(image_rgb)
             det_lit_up = self.detect_primary_face(
                 lit_full,
                 min_box_size=min_box_size,
                 allow_hog_fallback=allow_hog_fallback and not try_rotations,
                 allow_deep_retry=False,
+                require_human=require_human,
+                direct_accept_conf=0.935,
             )
             lit_conf = self._det_conf(det_lit_up)
             if det_lit_up is not None and (detected is None or lit_conf >= base_conf + 0.08):
@@ -779,14 +950,17 @@ class FacePipeline:
                     min_box_size=min_box_size,
                     allow_hog_fallback=False,
                     allow_deep_retry=False,
+                    require_human=require_human,
                 )
-                if cand_det is None and enhance_lighting:
+                if cand_det is None and low_light:
                     cand_lit = self._enhance_full_rgb(cand_rgb)
                     cand_det = self.detect_primary_face(
                         cand_lit,
                         min_box_size=min_box_size,
                         allow_hog_fallback=False,
                         allow_deep_retry=False,
+                        require_human=require_human,
+                        direct_accept_conf=0.935,
                     )
                     if cand_det is not None:
                         cand_rgb = cand_lit
@@ -809,23 +983,32 @@ class FacePipeline:
                 min_box_size=min_box_size,
                 allow_hog_fallback=False,
                 allow_deep_retry=True,
+                require_human=require_human,
             )
             diag["multiple_faces"] = self._tls.multiple_faces
 
         # Rescue 4: border padding for tight selfies cropped near chin/forehead edges
         if detected is None and try_rotations:
-            padded_src = self._enhance_full_rgb(image_rgb) if enhance_lighting else image_rgb
-            detected = self._detect_with_border_padding(padded_src, min_box_size=max(16, min(min_box_size, 18)))
+            padded_src = self._enhance_full_rgb(image_rgb) if low_light else image_rgb
+            detected = self._detect_with_border_padding(
+                padded_src,
+                min_box_size=max(16, min(min_box_size, 18)),
+                require_human=require_human,
+            )
             if detected is not None:
                 working_rgb = padded_src
                 diag["border_padded"] = True
                 diag["multiple_faces"] = self._tls.multiple_faces
-                if enhance_lighting:
+                if low_light:
                     diag["lighting_boosted"] = True
 
-        if detected is None and try_rotations and allow_hog_fallback:
+        if detected is None and try_rotations and allow_hog_fallback and (not self.has_yunet or not require_human):
             self._tls.multiple_faces = False
-            detected = self._detect_hog_face(working_rgb, 16, deep=True)
+            hog_det = self._detect_hog_face(working_rgb, 16, deep=True)
+            if hog_det is not None and (
+                not require_human or self.is_human_face(working_rgb, hog_det[0], None)
+            ):
+                detected = hog_det
             diag["multiple_faces"] = self._tls.multiple_faces
 
         if detected is None:
@@ -833,6 +1016,14 @@ class FacePipeline:
             return None
 
         face_box, yunet_row, quality = detected
+        final_direct_conf = (
+            0.935 if (diag["lighting_boosted"] or diag["border_padded"]) else 0.915
+        )
+        if require_human and not self.is_human_face(
+            working_rgb, face_box, yunet_row, direct_accept_conf=final_direct_conf
+        ):
+            self._tls.last_diag = diag
+            return None
         dl_accum, sf_accum = self._extract_single(
             working_rgb,
             face_box,

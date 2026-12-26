@@ -984,4 +984,86 @@ def test_indian_gallery_mixes_industries_and_keeps_attribution():
     assert collection[urls[3]]["license_url"] in credits
 
 
+def test_human_only_face_validation_rejects_animals_and_non_humans(tmp_path):
+    import cv2
+
+    pipeline = FacePipeline()
+    assert pipeline.has_yunet is True
+
+    valid_human_row = np.asarray(
+        [10, 12, 70, 80, 26, 36, 61, 37, 45, 56, 32, 72, 57, 73, 0.94], dtype=np.float32
+    )
+    assert pipeline._has_plausible_human_geometry((12, 80, 92, 10), valid_human_row) is True
+
+    # Reject distorted / animal-snout landmark geometry (tiny eye separation or inverted nose)
+    animal_snout_row = np.asarray(
+        [10, 12, 70, 80, 42, 36, 46, 36, 45, 72, 34, 80, 56, 80, 0.95], dtype=np.float32
+    )
+    assert pipeline._has_plausible_human_geometry((12, 80, 92, 10), animal_snout_row) is False
+    inverted_row = np.asarray(
+        [10, 12, 70, 80, 26, 56, 61, 56, 45, 36, 32, 72, 57, 73, 0.95], dtype=np.float32
+    )
+    assert pipeline._has_plausible_human_geometry((12, 80, 92, 10), inverted_row) is False
+
+    dummy = np.zeros((120, 120, 3), dtype=np.uint8)
+    assert pipeline.is_human_face(dummy, (12, 80, 92, 10), valid_human_row) is True
+
+    # Borderline / animal-like YuNet scores (e.g. cat/dog/macaque) must pass human HOG check
+    borderline_row = valid_human_row.copy()
+    borderline_row[14] = 0.89
+    with patch.object(pipeline, "_hog_confirmation_score", return_value=-0.12):
+        assert pipeline.is_human_face(dummy, (12, 80, 92, 10), borderline_row) is False
+
+    clahe_boosted_macaque = valid_human_row.copy()
+    clahe_boosted_macaque[14] = 0.903
+    with patch.object(pipeline, "_hog_confirmation_score", return_value=-0.07):
+        assert (
+            pipeline.is_human_face(
+                dummy, (12, 80, 92, 10), clahe_boosted_macaque, direct_accept_conf=0.935
+            )
+            is False
+        )
+
+    low_conf_human = valid_human_row.copy()
+    low_conf_human[14] = 0.82
+    with patch.object(pipeline, "_hog_confirmation_score", return_value=0.78):
+        assert pipeline.is_human_face(dummy, (12, 80, 92, 10), low_conf_human) is True
+
+    # Real pipeline: accept bundled real human portrait, reject synthetic non-human faces
+    mae_rgb = load_image_rgb("static/studio/sample-mae-jemison.jpg", max_dimension=800)
+    mae_res = pipeline.extract_features(
+        mae_rgb, compute_dlib=False, use_flip_tta=False, try_rotations=True, enhance_lighting=True
+    )
+    assert mae_res is not None
+
+    oval = np.full((300, 300, 3), 220, dtype=np.uint8)
+    cv2.ellipse(oval, (150, 150), (65, 85), 0, 0, 360, (140, 110, 95), -1)
+    cv2.circle(oval, (128, 132), 7, (30, 25, 20), -1)
+    cv2.circle(oval, (172, 132), 7, (30, 25, 20), -1)
+    cv2.line(oval, (150, 138), (150, 165), (90, 65, 55), 4)
+    cv2.line(oval, (132, 185), (168, 185), (90, 40, 40), 5)
+    assert (
+        pipeline.extract_features(
+            oval, compute_dlib=True, use_flip_tta=True, try_rotations=True, enhance_lighting=True
+        )
+        is None
+    )
+
+    buf = io.BytesIO()
+    Image.fromarray(oval).save(buf, format="JPEG")
+    buf.seek(0)
+    flask_app, _, _, _ = _build_test_app(tmp_path)
+    flask_app.extensions["face_pipeline"] = pipeline
+    resp = flask_app.test_client().post(
+        "/find-match",
+        data={"file": (buf, "nonhuman.jpg")},
+        content_type="multipart/form-data",
+    )
+    payload = resp.get_json()
+    assert resp.status_code == 200
+    assert payload["success"] is False
+    assert "human face" in payload["error"].lower()
+
+
+
 
