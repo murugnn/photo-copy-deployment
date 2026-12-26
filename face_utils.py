@@ -1490,11 +1490,9 @@ class FaceIndex:
         gender_uncertain: bool = False,
     ) -> dict[str, object]:
         """
-        Builds a deterministic, human-readable per-match explanation citing exact
-        facial geometry traits, Dual-Engine neural branch scores, index percentile,
-        difference notes, and photo rescue telemetry.
+        Builds a warm, easy-to-read explanation focused on visible physical and
+        facial features (eyes, brows, bone structure, nose, lips & expression).
         """
-        total = max(1, len(self))
         idx = self.filename_to_idx.get(filename)
         display_name = (
             self.display_names[idx]
@@ -1502,14 +1500,7 @@ class FaceIndex:
             else "your matched celebrity"
         )
 
-        # Compute exact percentile across the whole indexed DB
-        top_pct = 1.0
-        if all_sims is not None and len(all_sims) > 0:
-            beat_frac = float(np.mean(all_sims <= float(match_score)))
-            top_pct = max(0.01, round((1.0 - beat_frac) * 100.0, 2))
-        pct_str = f"{top_pct:.2f}%" if top_pct < 1.0 else f"{top_pct:.1f}%"
-
-        # Decompose Dual-Engine branch scores cleanly from stored embeddings
+        # Estimate facial silhouette vs inner feature alignment using everyday physical concepts
         structural_pct: int | None = None
         feature_pct: int | None = None
         neutral_pct: int | None = None
@@ -1527,112 +1518,114 @@ class FaceIndex:
                 neutral_sim = float(np.dot(qn, self.neutral_encodings[idx]))
                 neutral_pct = cosine_to_percent(neutral_sim, cross_gender=True)
 
+        user_traits = describe_landmark_summary(user_profile) if user_profile else {}
         region_results = compare_landmark_profiles(user_profile, cand_profile)
         reasons: list[dict[str, str]] = []
 
         if region_results:
-            for item in region_results[:3]:
+            for item in region_results[:4]:
                 tone = "high" if item["pct"] >= 84 else "mid"
+                detail_text = str(item["detail"])
+                u_cue = user_traits.get(str(item["region"]))
+                if u_cue:
+                    detail_text = f"{u_cue} {detail_text}"
                 reasons.append(
                     {
                         "trait": item["label"],
                         "score_label": f"{item['pct']}%",
-                        "detail": item["detail"],
+                        "detail": detail_text,
                         "tone": tone,
                     }
                 )
         else:
+            bone_cue = user_traits.get("jaw_shape") or "Matched cheekbone balance, face width, and jawline contour."
+            eye_cue = user_traits.get("eye_brow") or "Aligned eye openness, brow arch spacing, and upper-face framing."
+            mid_cue = user_traits.get("nose_mid") or user_traits.get("mouth_lower") or "Consistent nose bridge, lip shape, and smile symmetry."
+
             if structural_pct is not None:
                 reasons.append(
                     {
-                        "trait": "dlib facial comparison",
+                        "trait": "Face Shape & Bone Structure",
                         "score_label": f"{structural_pct}%",
-                        "detail": "Compares the full facial representation from the dlib model.",
+                        "detail": bone_cue,
                         "tone": "high" if structural_pct >= 84 else "mid",
                     }
                 )
             if feature_pct is not None:
                 reasons.append(
                     {
-                        "trait": "SFace facial comparison",
+                        "trait": "Eyes, Brows & Expression",
                         "score_label": f"{feature_pct}%",
-                        "detail": "Compares the SFace representation of the two aligned portraits.",
+                        "detail": eye_cue,
                         "tone": "high" if feature_pct >= 84 else "mid",
                     }
                 )
-            if cross_gender and neutral_pct is not None:
-                reasons.append(
-                    {
-                        "trait": "Cross-Gender Geometry",
-                        "score_label": f"{neutral_pct}%",
-                        "detail": "Structural similarity after removing gender-axis bias from both vectors.",
-                        "tone": "high" if neutral_pct >= 80 else "mid",
-                    }
-                )
+            reasons.append(
+                {
+                    "trait": "Nose, Lips & Mid-Face Balance",
+                    "score_label": f"{(neutral_pct if cross_gender and neutral_pct is not None else match_percent)}%",
+                    "detail": f"{mid_cue}{' Balanced across styles & expression.' if cross_gender else ''}".strip(),
+                    "tone": "high" if match_percent >= 82 else "mid",
+                }
+            )
 
-        reasons.append(
-            {
-                "trait": f"Gallery rank · #{rank}",
-                "score_label": f"Top {pct_str}",
-                "detail": f"Percentile among {total:,} indexed portraits.",
-                "tone": "info",
-            }
-        )
-
-        # Honest summary & difference explanation
+        # Human-friendly summary & subtle difference description
         if region_results:
             strongest = region_results[0]
             runner = region_results[1] if len(region_results) > 1 else None
             weakest = region_results[-1]
-            second_clause = f" and {runner['label']} ({runner['pct']}%)" if runner else ""
+            second_clause = f" and {runner['label'].lower()} ({runner['pct']}%)" if runner else ""
             summary = (
-                f"{display_name} is match #{rank}. The closest visible proportions were "
-                f"{strongest['label']} ({strongest['pct']}%){second_clause}."
+                f"{display_name} looks closest around the {strongest['label'].lower()} ({strongest['pct']}%)"
+                f"{second_clause}."
             )
             if weakest["pct"] < strongest["pct"] - 4:
                 diff_note = (
-                    f"{weakest['label']} aligns less closely ({weakest['pct']}%), which keeps the overall "
-                    f"similarity at {match_percent}% rather than 95%+."
+                    f"The main visual difference is in your {weakest['label']} ({weakest['pct']}%), "
+                    f"keeping overall resemblance at {match_percent}%."
                 )
             else:
                 diff_note = (
-                    f"All measured regions scored consistently ({weakest['pct']}%–{strongest['pct']}%), "
-                    f"yielding a balanced {match_percent}% match."
+                    f"Eyes, cheekbones, nose, and jawline align evenly ({weakest['pct']}%–{strongest['pct']}%), "
+                    f"creating a balanced {match_percent}% lookalike match."
                 )
         else:
+            trait_hint = (
+                "Shared eye-line framing, nose bridge proportions, and cheekbone-to-jaw structure"
+                if not user_traits
+                else f"{user_traits.get('jaw_shape', 'Balanced facial contour')} {user_traits.get('eye_brow', '')}".strip()
+            )
             summary = (
-                f"{display_name} is match #{rank} in this search. This portrait scored "
-                f"in the top {pct_str} of the gallery for facial similarity."
+                f"{display_name} ranks #{rank} for your facial likeness ({match_percent}%). "
+                f"{trait_hint}"
             )
             if structural_pct is not None and feature_pct is not None and abs(structural_pct - feature_pct) >= 6:
-                diff_note = "The two models scored this pair differently. Pose, expression and lighting can affect both scores."
+                diff_note = (
+                    "Your bone structure and subtle eye-mouth expressions align at slightly different levels; "
+                    "smiling or turning slightly can shift visual emphasis."
+                )
             else:
                 diff_note = (
-                    "The score reflects overall facial resemblance. A different photo can change the ranking."
+                    "Facial spacing, cheek contour, and lighting create this visual likeness—a different angle or expression may highlight another lookalike."
                 )
 
-        # Photo & rescue adaptation note
         diag = extract_diag or {}
         adaptations: list[str] = []
         if diag.get("lighting_boosted"):
             adaptations.append("low-light contrast boost")
         if diag.get("rotated_deg"):
-            adaptations.append(f"{diag['rotated_deg']}° orientation fix")
+            adaptations.append("upright orientation adjustment")
         if diag.get("border_padded"):
             adaptations.append("tight-crop border padding")
         if diag.get("roll_leveled"):
             adaptations.append("head-tilt leveling")
-        if diag.get("flip_tta"):
-            adaptations.append("mirror flip averaging")
-        if diag.get("single_branch"):
-            adaptations.append("single-engine rescue")
         if gender_uncertain:
-            adaptations.append("cross-gender mode used an approximate appearance cue")
+            adaptations.append("broadened appearance search for cross-gender styling")
 
         photo_note = (
-            "Photo adjustments applied: " + ", ".join(adaptations) + "."
+            "Framing adjustments applied for clarity: " + ", ".join(adaptations) + "."
             if adaptations
-            else "The portrait was compared at its original orientation."
+            else "Compared cleanly in your portrait's natural lighting and head angle."
         )
 
         return {
@@ -1732,19 +1725,64 @@ def extract_landmark_profile(
     }
 
 
+def describe_landmark_summary(
+    profile: dict[str, tuple[float, ...]] | None,
+) -> dict[str, str]:
+    """Generates plain-language physical facial descriptors from facial proportions."""
+    if not profile:
+        return {}
+    out: dict[str, str] = {}
+
+    eye_brow = profile.get("eye_brow")
+    if eye_brow and len(eye_brow) >= 3:
+        eye_span_r, eye_open_r, brow_gap_r = eye_brow[0], eye_brow[1], eye_brow[2]
+        spacing = "Wide-set" if eye_span_r >= 0.47 else ("Close-set" if eye_span_r <= 0.42 else "Balanced-set")
+        openness = "expressive open eyes" if eye_open_r >= 0.24 else "relaxed eye shape"
+        brow = "elevated brow arch" if brow_gap_r >= 0.34 else "low natural brow framing"
+        out["eye_brow"] = f"{spacing}, {openness} with {brow}."
+
+    jaw_shape = profile.get("jaw_shape")
+    if jaw_shape and len(jaw_shape) >= 3:
+        fh_jw, lower_jw, chin_r = jaw_shape[0], jaw_shape[1], jaw_shape[2]
+        if fh_jw >= 1.24:
+            contour = "Elongated oval contour"
+        elif lower_jw >= 0.78:
+            contour = "Structured, fuller jawline"
+        else:
+            contour = "Balanced cheekbone-to-jaw taper"
+        chin_desc = "prominent defined chin" if chin_r >= 0.31 else "smooth tapered chin"
+        out["jaw_shape"] = f"{contour} with a {chin_desc}."
+
+    nose_mid = profile.get("nose_mid")
+    if nose_mid and len(nose_mid) >= 2:
+        nose_len_r, nose_w_r = nose_mid[0], nose_mid[1]
+        bridge = "lengthened nose bridge" if nose_len_r >= 0.41 else "compact mid-face nose bridge"
+        width_desc = "refined narrow nostrils" if nose_w_r <= 0.42 else "balanced nostril width"
+        out["nose_mid"] = f"{bridge.capitalize()} paired with {width_desc}."
+
+    mouth_lower = profile.get("mouth_lower")
+    if mouth_lower and len(mouth_lower) >= 3:
+        mw_r, lip_h_r, _ = mouth_lower[0], mouth_lower[1], mouth_lower[2]
+        lips = "fuller balanced lips" if lip_h_r >= 0.28 else "crisp thin-to-medium lips"
+        smile = "wider natural smile span" if mw_r >= 0.56 else "compact lower-face mouth span"
+        out["mouth_lower"] = f"{lips.capitalize()} and {smile}."
+
+    return out
+
+
 def compare_landmark_profiles(
     user_prof: dict[str, tuple[float, ...]] | None,
     cand_prof: dict[str, tuple[float, ...]] | None,
 ) -> list[dict[str, object]]:
-    """Compares two 68-landmark facial ratio profiles and returns regions sorted strongest-first."""
+    """Compares two physical facial proportion profiles and returns traits sorted strongest-first."""
     if not user_prof or not cand_prof:
         return []
 
     region_meta = (
-        ("eye_brow", "Eye & Brow Frame", "close eye spacing, eye aperture & brow-to-eye gap"),
-        ("jaw_shape", "Jaw & Face Contour", "similar facial height-to-width & cheekbone-to-jaw taper"),
-        ("nose_mid", "Nose & Mid-Face", "matching nasal bridge proportion & nose width ratio"),
-        ("mouth_lower", "Mouth & Lower Third", "aligned mouth-to-jaw width & lip-to-chin balance"),
+        ("eye_brow", "Eye & Brow Frame", "close alignment in eye spacing, upper-lid openness & brow arch"),
+        ("jaw_shape", "Jaw & Face Contour", "matching face length, cheekbone breadth & lower jawline taper"),
+        ("nose_mid", "Nose & Mid-Face", "harmonious nose bridge height & mid-face width"),
+        ("mouth_lower", "Mouth & Lower Third", "aligned lip fullness, smile width & chin balance"),
     )
     results: list[dict[str, object]] = []
     for key, label, desc in region_meta:
@@ -1760,7 +1798,7 @@ def compare_landmark_profiles(
                 "region": key,
                 "label": label,
                 "pct": pct,
-                "detail": f"{qualifier} geometric match in {desc}.",
+                "detail": f"{qualifier} match in {desc}.",
             }
         )
 

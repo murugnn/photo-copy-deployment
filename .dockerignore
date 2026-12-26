@@ -45,3 +45,5 @@ static/video.mp4
 uploads/
 Dockerfile
 .dockerignore
+.playwright-cli/
+render.yaml

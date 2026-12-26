@@ -1,53 +1,40 @@
 ---
-name: PhotoCOPY
-description: Cinematic Brutalism x Xerox Editorial portrait-matching studio
+name: PhotoCopy
+description: Cosmos Light editorial portrait experience fused with a bounded Three.js 3D Spiral Gallery
 colors:
-  background: "#0B0B0B"
-  surface: "#1C1C1C"
-  plate: "#141414"
-  foreground: "#F3F1E9"
-  accent: "#D8FA42"
-  muted: "#777777"
-  bodyMuted: "#B0AFA7"
-  border: "#303030"
+  background: "#F6F5F2"
+  secondary: "#FFFFFF"
+  surface: "#ECEAE4"
+  textPrimary: "#111111"
+  textSecondary: "#52514E"
+  textMuted: "#6E6C68"
+  border: "rgba(17, 17, 17, 0.10)"
+  action: "#111111"
+  actionText: "#FFFFFF"
 typography:
-  display:
-    fontFamily: "Bricolage Grotesque, system-ui, sans-serif"
-    fontSize: "clamp(3.3rem, 6.9vw, 6.8rem)"
-    fontWeight: 800
-    lineHeight: 0.87
-  body:
-    fontFamily: "Manrope, system-ui, sans-serif"
-    fontSize: "1rem"
-    lineHeight: 1.55
-  technical:
-    fontFamily: "IBM Plex Mono, monospace"
-    fontSize: "0.78rem"
-    lineHeight: 1.35
+  sans:
+    fontFamily: "'Hanken Grotesk', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+    bodySize: "1rem"
+    lineHeight: 1.5
+  mono:
+    fontFamily: "'IBM Plex Mono', monospace"
+    fontSize: "0.74rem"
 rounded:
-  control: "0px"
-spacing:
-  sm: "8px"
-  md: "16px"
-  lg: "24px"
-components:
-  button-primary:
-    backgroundColor: "{colors.accent}"
-    textColor: "{colors.background}"
-    rounded: "{rounded.control}"
+  media: "12px"
+  surface: "18px"
+  control: "9999px"
 ---
 
-# PhotoCOPY Design System (V3)
+# PhotoCopy Design System — Cosmos Light × Bounded Spiral Gallery
 
-PhotoCOPY pairs a darkroom archival aesthetic (`#0B0B0B` canvas, `#1C1C1C` surface plates, `#F3F1E9` warm photographic paper, `#303030` 1px registration lines) with a high-contrast Xerox lime accent (`#D8FA42`) reserved strictly for primary CTAs, active search mode indicators, viewfinder reticles, and resemblance readout emphasis.
+PhotoCopy pairs a photography-first alabaster editorial composition inspired by [Cosmos](https://www.cosmos.so/) (`#F6F5F2` daylight canvas, `#FFFFFF` drop surfaces, `#111111` ink and primary actions, tilted orbital celebrity field curated at a `3:1` / `75%` Indian cinema ratio) with a Three.js 3D Spiral browsing stage inspired by [Spiral Gallery](https://memorabl.es/work/spiral-gallery-with-infinite-scroll).
 
 ## Typography
-- **Display:** `Bricolage Grotesque` (variable 200–800, self-hosted Latin & Latin-Extended subsets)
-- **Body & UI Controls:** `Manrope` (400–800, self-hosted)
-- **Technical Metadata:** `IBM Plex Mono` (400, self-hosted) — strictly for indices, file telemetry, frame labels, and score labels.
+- **UI & Display:** Self-hosted `Hanken Grotesk` (Latin & Latin-Extended variable weights `300–800`, tight display tracking `-0.045em`).
+- **Counters & File Meta:** Self-hosted `IBM Plex Mono` (`400`) used for archive totals, rank indices (`Match 01 / 10`), and upload dimensions.
 
-## State Flow & Accessibility
-Single-stage workspace morphing through `idle -> selected -> loading -> result` with accessible `<dialog>` workflows for webcam capture, shareable poster canvas export, and calibrated `(i)` resemblance breakdown. All hover rules are capability-gated behind `@media (hover: hover) and (pointer: fine)` and all entrance/reveal choreography respects `prefers-reduced-motion: reduce`.
-
-## Archival Credits
-Hero publicity portraits of Montgomery Clift and James Dean plus the Mae Jemison sample portrait originate from public-domain / archival Wikimedia Commons sources linked directly on-screen.
+## Single-Screen Workflow Architecture
+1. **Orbital Home & In-Square Drop Stage (`/`):** Tilted perimeter portraits orbit a wide clear alabaster center containing the headline, a `1:1` white square portrait dropzone (`#chooseFileBtn`), side-by-side `Upload photo`, `Use camera`, and `Try sample` buttons, and a `Standard match | Cross-gender` toggle. Selected photos preview uncropped (`object-fit: contain`) inside the same center square without spawning an extra outer card.
+2. **Bounded 10-Match Light Spiral (`#spiralStage`):** Transitions from a smooth archive search helix into a finite `<= 10` match helix starting strictly at Match `#1` (`Highest similarity`) at the apex with nothing above it. Celebrity captions sit above the active portrait frame while `Compare`, `Share`, `< / >` navigation, and `Similarity · Why we matched (i)` sit centered below it with clear bottom corners. Includes GSAP `Observer` scroll/drag physics, texture load fade-in (`uTexBlend`), and automatic 2D fallback when WebGL is unavailable.
+3. **Side-by-Side Detail & Poster Export (`#detailStage`):** Two-column uncropped portrait comparison fitted within one screen on both desktop and mobile (`360px`–`1920px`), paired with plain-language physical feature breakdowns (`Eye & Brow Frame`, `Jaw & Face Contour`, `Nose & Mid-Face`, `Mouth & Lower Third`) and a `960×1080` downloadable JPG comparison poster.
+4. **Global Attribution Bar:** Centered bottom pill linking to [S Murugan](https://murugnn.vercel.app/) and [Buy Me a Coffee](https://buymeacoffee.com/murugnn9d) across Home, Spiral, and Detail states.

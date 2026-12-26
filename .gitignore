@@ -9,6 +9,8 @@ venv/
 uploads/
 .pytest_cache/
 .coverage
+.impeccable/
+.playwright-cli/
 remote_candidates.json
 static/generic_face_database/
 static/background.mp4

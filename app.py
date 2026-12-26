@@ -12,6 +12,7 @@ import time
 import urllib.error
 import urllib.request
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import cv2
@@ -55,6 +56,15 @@ logger = logging.getLogger("photocopy")
 THUMB_CACHE_MAX_ITEMS = 512
 THUMB_SIZE_THRESHOLD_BYTES = 220 * 1024
 THUMB_MAX_DIM = 560
+
+INDIAN_GALLERY_SOURCES = frozenset({
+    "Wikimedia · Indian Cinema",
+    "Wikidata · Indian Cinema",
+    "Wikimedia · Malayalam Cinema",
+    "Wikimedia · Tamil Cinema",
+})
+
+_NON_PORTRAIT_KEYWORDS = ("painting", "sketch", "caricature", "statue", "poster", "logo")
 
 
 class _BoundedLRUCache:
@@ -322,7 +332,108 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     app.extensions["gender_net"] = gender_net
     app.extensions["gender_lock"] = threading.Lock()
     app.extensions["thumb_cache"] = _ThumbnailCache()
+    app.extensions["landmark_cache"] = _BoundedLRUCache(max_items=512)
     app.extensions["bundled_portraits"] = load_bundled_portraits()
+
+    def _build_gallery_indices(
+        idx: FaceIndex | None, bundled: dict[str, dict]
+    ) -> list[int]:
+        if idx is None or len(idx) == 0:
+            return []
+        seen_people: set[str] = set()
+        indian_list: list[int] = []
+        bundled_list: list[int] = []
+        hf_celeb: list[int] = []
+        hf_hollywood: list[int] = []
+        other_named: list[int] = []
+
+        order = sorted(range(len(idx)), key=lambda i: -float(idx.quality_scores[i]))
+        for i in order:
+            name = idx.display_names[i].strip() if i < len(idx.display_names) else ""
+            if not name:
+                continue
+            pkey = idx.person_keys[i] if i < len(idx.person_keys) else name.lower()
+            if not pkey or pkey in seen_people:
+                continue
+            fname = idx.filenames[i]
+            src = idx.sources[i] if i < len(idx.sources) else ""
+            low = f"{name} {fname}".lower()
+            if any(bad in low for bad in _NON_PORTRAIT_KEYWORDS):
+                continue
+            seen_people.add(pkey)
+            if src in INDIAN_GALLERY_SOURCES:
+                indian_list.append(i)
+            elif fname in bundled:
+                bundled_list.append(i)
+            elif src == "Hugging Face · Celebrity Faces":
+                hf_celeb.append(i)
+            elif src == "Hugging Face · Hollywood Icons":
+                hf_hollywood.append(i)
+            else:
+                other_named.append(i)
+
+        # Blend global non-Indian icons cleanly, then enforce exact 3:1 (75% Indian : 25% global) feed ratio
+        global_list: list[int] = []
+        g_buckets = [hf_celeb, bundled_list, hf_hollywood, other_named]
+        g_cursors = [0, 0, 0, 0]
+        g_weights = [3, 1, 2, 1]
+        while any(g_cursors[b] < len(g_buckets[b]) for b in range(len(g_buckets))):
+            for b, w in enumerate(g_weights):
+                for _ in range(w):
+                    if g_cursors[b] < len(g_buckets[b]):
+                        global_list.append(g_buckets[b][g_cursors[b]])
+                        g_cursors[b] += 1
+
+        merged: list[int] = []
+        i_cur = 0
+        g_cur = 0
+        while i_cur < len(indian_list) or g_cur < len(global_list):
+            for _ in range(3):
+                if i_cur < len(indian_list):
+                    merged.append(indian_list[i_cur])
+                    i_cur += 1
+            if g_cur < len(global_list):
+                merged.append(global_list[g_cur])
+                g_cur += 1
+        return merged
+
+    def _serialize_gallery_entry(idx: FaceIndex, bundled: dict[str, dict], entry_idx: int) -> dict[str, Any]:
+        fname = idx.filenames[entry_idx]
+        name = idx.display_names[entry_idx] if entry_idx < len(idx.display_names) else ""
+        src = idx.sources[entry_idx] if entry_idx < len(idx.sources) else ""
+        b_rec = bundled.get(fname)
+        if fname.startswith(("http://", "https://")):
+            share_url = url_for("serve_remote_face", entry_idx=entry_idx, v=_portrait_version(fname))
+            img_url = share_url if b_rec or "wikimedia.org" in fname else fname
+            source_url = b_rec["source_page"] if b_rec else fname
+        else:
+            img_url = url_for("serve_face", filename=fname)
+            share_url = img_url
+            source_url = None
+        return {
+            "id": entry_idx,
+            "name": name or f"Portrait #{entry_idx}",
+            "source": src,
+            "image_url": img_url,
+            "share_url": share_url,
+            "source_url": source_url,
+            "bundled": b_rec is not None,
+            "indian": src in INDIAN_GALLERY_SOURCES,
+        }
+
+    app.extensions["gallery_indices"] = _build_gallery_indices(
+        face_index, app.extensions["bundled_portraits"]
+    )
+
+    @app.after_request
+    def apply_security_headers(response: Response) -> Response:
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Permissions-Policy", "camera=(self), microphone=(), geolocation=()")
+        if response.mimetype == "text/html" and "Cache-Control" not in response.headers:
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
     @app.errorhandler(413)
     def payload_too_large(_err):
@@ -340,13 +451,46 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     @app.route("/")
     def home():
         idx: FaceIndex | None = current_app.extensions.get("face_index")
+        bundled: dict[str, dict] = current_app.extensions.get("bundled_portraits", {})
+        pool: list[int] = current_app.extensions.get("gallery_indices", [])
         faces_count = len(idx) if idx is not None else 0
+        initial_gallery = (
+            [_serialize_gallery_entry(idx, bundled, entry_idx) for entry_idx in pool[:32]]
+            if idx is not None and pool
+            else []
+        )
         return render_template(
             "index.html",
             faces_count=faces_count,
             people_count=idx.named_person_count if idx is not None else 0,
             upload_limit=current_app.config["MAX_CONTENT_LENGTH"],
+            initial_gallery=initial_gallery,
         )
+
+    @app.route("/gallery")
+    def gallery_feed():
+        idx: FaceIndex | None = current_app.extensions.get("face_index")
+        if idx is None or len(idx) == 0:
+            return jsonify({"items": [], "total": 0})
+        bundled: dict[str, dict] = current_app.extensions.get("bundled_portraits", {})
+        pool: list[int] = current_app.extensions.get("gallery_indices", [])
+
+        query = (request.args.get("q") or "").strip().lower()
+        offset = max(0, request.args.get("offset", default=0, type=int) or 0)
+        limit = max(1, min(60, request.args.get("limit", default=24, type=int) or 24))
+
+        if query:
+            matching = [
+                i for i in pool
+                if query in idx.display_names[i].lower()
+                or query in (idx.sources[i].lower() if i < len(idx.sources) else "")
+            ]
+        else:
+            matching = pool
+
+        page = matching[offset : offset + limit]
+        items = [_serialize_gallery_entry(idx, bundled, i) for i in page]
+        return jsonify({"items": items, "total": len(matching)})
 
     @app.route("/health")
     def health():
@@ -467,6 +611,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             request.form.get("cross_gender", "").lower() == "true"
             or request.form.get("secret_mode", "").lower() == "true"
         )
+        req_top_k = request.form.get("top_k", default=3, type=int)
+        top_k = max(1, min(12, req_top_k if req_top_k is not None else 3))
         idx: FaceIndex | None = current_app.extensions.get("face_index")
         pipeline_obj: FacePipeline = current_app.extensions["face_pipeline"]
         net = current_app.extensions.get("gender_net")
@@ -481,7 +627,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             net_lock=net_lock,
             db_folder=current_app.config["DB_FOLDER"],
             secret_mode=is_cross_gender,
-            top_k=3,
+            top_k=top_k,
             use_flip_tta=bool(current_app.config.get("USE_FLIP_TTA", True)),
             context_out=match_ctx,
         )
@@ -498,6 +644,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         all_sims = match_ctx.get("all_sims")
         cross_gender_applied = bool(match_ctx.get("cross_gender_applied", False))
         bundled_portraits = current_app.extensions["bundled_portraits"]
+        thumb_cache: _ThumbnailCache = current_app.extensions["thumb_cache"]
+        landmark_cache: _BoundedLRUCache = current_app.extensions["landmark_cache"]
         user_profile = None
         preview = None
         if oriented_rgb is not None and primary_box is not None:
@@ -506,8 +654,72 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             preview_buffer = io.BytesIO()
             portrait.save(preview_buffer, format="JPEG", quality=84)
             preview = base64.b64encode(preview_buffer.getvalue()).decode("ascii")
-            if any(bundled_portraits.get(fname, {}).get("landmarks") for _, fname in matches):
-                user_profile = extract_landmark_profile(oriented_rgb, primary_box)
+            user_profile = extract_landmark_profile(oriented_rgb, primary_box)
+
+        # Resolve physical landmark profiles for matched candidates (bundled -> cached -> quick remote fetch for top matches)
+        cand_profiles: dict[str, Any] = {}
+        missing_remote: list[str] = []
+        db_folder = os.path.abspath(current_app.config["DB_FOLDER"])
+        is_testing = bool(current_app.config.get("TESTING"))
+        for _, fname in matches:
+            bundled = bundled_portraits.get(fname)
+            if bundled and bundled.get("landmarks"):
+                cand_profiles[fname] = bundled["landmarks"]
+                continue
+            cached_lm = landmark_cache.get(fname)
+            if cached_lm is not None:
+                cand_profiles[fname] = cached_lm
+                continue
+            cached_thumb = thumb_cache.get(fname)
+            if cached_thumb is not None:
+                try:
+                    c_rgb = load_image_rgb(io.BytesIO(cached_thumb[0]), max_dimension=560)
+                    c_det = pipeline_obj.detect_primary_face(c_rgb, allow_hog_fallback=False)
+                    if c_det:
+                        lm = extract_landmark_profile(c_rgb, c_det[0])
+                        if lm:
+                            landmark_cache.put(fname, lm)
+                            cand_profiles[fname] = lm
+                            continue
+                except Exception:
+                    pass
+            if fname.startswith(("http://", "https://")) and not is_testing and len(missing_remote) < 5:
+                missing_remote.append(fname)
+            elif not fname.startswith(("http://", "https://")):
+                local_path = os.path.join(db_folder, fname)
+                if os.path.isfile(local_path):
+                    try:
+                        c_rgb = load_image_rgb(local_path, max_dimension=560)
+                        c_det = pipeline_obj.detect_primary_face(c_rgb, allow_hog_fallback=False)
+                        if c_det:
+                            lm = extract_landmark_profile(c_rgb, c_det[0])
+                            if lm:
+                                landmark_cache.put(fname, lm)
+                                cand_profiles[fname] = lm
+                    except Exception:
+                        pass
+
+        if missing_remote and user_profile is not None:
+            def _fetch_cand(url_str: str) -> tuple[str, bytes | None]:
+                try:
+                    return url_str, _fetch_remote_bytes(url_str, timeout=2.0, retries=0)
+                except Exception:
+                    return url_str, None
+
+            with ThreadPoolExecutor(max_workers=4) as pool_exec:
+                for url_str, raw_bytes in pool_exec.map(_fetch_cand, missing_remote):
+                    if not raw_bytes:
+                        continue
+                    try:
+                        c_rgb = load_image_rgb(io.BytesIO(raw_bytes), max_dimension=560)
+                        c_det = pipeline_obj.detect_primary_face(c_rgb, allow_hog_fallback=False)
+                        if c_det:
+                            lm = extract_landmark_profile(c_rgb, c_det[0])
+                            if lm:
+                                landmark_cache.put(url_str, lm)
+                                cand_profiles[url_str] = lm
+                    except Exception:
+                        pass
 
         use_legacy_pct = idx is not None and idx.engine_mode == "dlib_legacy"
         top_matches = []
@@ -540,7 +752,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     cross_gender=cross_gender_applied,
                     all_sims=all_sims,
                     user_profile=user_profile,
-                    cand_profile=bundled.get("landmarks") if bundled else None,
+                    cand_profile=cand_profiles.get(fname),
                     extract_diag=extract_diag,
                     gender_uncertain=gender_uncertain,
                 )

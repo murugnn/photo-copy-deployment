@@ -827,4 +827,52 @@ def test_single_branch_rescue_landmark_explanations_and_borderline_cross_gender(
     assert "tight-crop border padding" in res["photo_note"]
 
 
+def test_gallery_endpoint_and_custom_top_k():
+    dl = np.vstack([_unit_vec(60 + i) for i in range(6)])
+    sf = np.vstack([_unit_vec(80 + i) for i in range(6)])
+    mu_dl, mu_sf = dl.mean(axis=0), sf.mean(axis=0)
+    fused = fuse_embeddings(dl, sf, mu_dlib=mu_dl, mu_sface=mu_sf)
+
+    idx = FaceIndex(
+        filenames=[f"https://cdn.example.org/p{i}.jpg" for i in range(6)],
+        fused_encodings=fused,
+        display_names=["Dev Patel", "Adriana Lima", "Keanu Reeves", "Emily Blunt", "Neil Armstrong", "Dev Patel"],
+        sources=["Wikidata · UK Film Stars"] * 6,
+        genders=["Male", "Female", "Male", "Female", "Male", "Male"],
+        mu_dlib=mu_dl,
+        mu_sface=mu_sf,
+    )
+    fake_pipeline = MagicMock()
+    fake_pipeline.has_yunet = True
+    fake_pipeline.has_sface = True
+    fake_pipeline.extract_features.return_value = (
+        dl[0], sf[0], (10, 70, 70, 10), 50.0, None, np.zeros((100, 100, 3), dtype=np.uint8)
+    )
+    flask_app = app_module.create_app({
+        "TESTING": True,
+        "REMOTE_ONLY_DB": True,
+        "FACE_INDEX": idx,
+        "FACE_PIPELINE": fake_pipeline,
+        "GENDER_NET": None,
+    })
+    c = flask_app.test_client()
+
+    g = c.get("/gallery?limit=3&offset=0").get_json()
+    assert g["total"] == 5
+    assert len(g["items"]) == 3
+
+    filtered = c.get("/gallery?q=keanu").get_json()
+    assert filtered["total"] == 1
+    assert filtered["items"][0]["name"] == "Keanu Reeves"
+
+    matched = c.post(
+        "/find-match",
+        data={"file": (io.BytesIO(_make_jpeg_bytes()), "selfie.jpg"), "top_k": "5"},
+        content_type="multipart/form-data",
+    ).get_json()
+    assert matched["success"] is True
+    assert len(matched["top_matches"]) == 5
+
+
+
 

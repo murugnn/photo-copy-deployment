@@ -1,66 +1,53 @@
 # Photocopy
 
-Find your public-figure lookalike from a photo or webcam capture. Compare up to three distinct people, explore the resemblance scores, and download a side-by-side share card.
+Find your closest celebrity lookalike from a portrait upload or webcam capture across **7,743** indexed portraits (**5,137** named public figures), compare the top **10** matches in a light-theme 3D Spiral, explore plain-language facial feature resemblances, and download a shareable comparison poster.
 
-Built by [S Murugan](https://murugnn.vercel.app/) with Team WithoutCHAYA.
+Built by [S Murugan](https://murugnn.vercel.app/) with Team WithoutCHAYA · [Buy me a coffee](https://buymeacoffee.com/murugnn9d)
 
 ## Run locally
 
-Use Python 3.10, Git, CMake and a C++ compiler for the dlib dependency.
+Use Python 3.10, Git, CMake, and a C++ compiler for the `dlib` dependency.
 
 ```sh
 python3.10 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-python app.py
+gunicorn --bind 0.0.0.0:5000 --workers=1 --threads=4 --timeout=60 --preload app:app
 ```
 
-Open http://localhost:5000. Camera capture also works over HTTPS. `GET /health` reports the loaded index and models.
+Open http://localhost:5000. Camera capture works over localhost and HTTPS. `GET /health` reports the loaded Dual-Engine index and models.
 
-Run the production server directly or in Docker.
+## Deploy with Docker or Render
+
+The container listens dynamically on `${PORT:-5000}`, exposes `GET /health`, and excludes offline build scripts and unbundled raw folders via `.dockerignore`. Deploy directly using [`Dockerfile`](Dockerfile) or [`render.yaml`](render.yaml):
 
 ```sh
-gunicorn --bind 0.0.0.0:5000 --workers=1 --threads=4 --preload app:app
-
 docker build -t photocopy .
 docker run --rm -p 5000:5000 photocopy
 ```
 
-The defaults use the shipped index and models. See [`.env.example`](.env.example) for the upload size, port, local gallery fallback, and OpenCV thread limit.
+Defaults load the shipped Dual-Engine index (`face_index.npz`) and ONNX models with `REMOTE_ONLY_DB=true`. See [`.env.example`](.env.example) for upload size, port, OpenCV threads, and local folder options.
 
 ## Matching pipeline
 
-1. The browser downsizes large uploads to an 800px long edge. The server decodes photos in memory, respects EXIF orientation, and bounds both compressed and decoded size.
-2. YuNet finds the primary face. The pipeline can recover rotated, tightly cropped or poorly lit photos. Aligned dlib and SFace embeddings are compared against the precomputed gallery.
-3. The ranker evaluates the gallery in a single similarity pass per mode. It favors clearer reference photos when scores are close, groups repeated names, and expands its shortlist when duplicates would otherwise leave empty slots.
-4. Cross-gender mode searches a different appearance group when there is a usable cue and explicitly shows a full-gallery fallback otherwise. The resemblance percentage is an illustrative display of the model score.
-5. A face-centered comparison crop comes back with the result. Portrait downloads happen separately from matching. Shipped portraits have local copies, source links and, where available, precomputed landmark measurements.
+1. Browsers downsize large uploads up to an `800px` long edge cleanly in memory; the server decodes EXIF orientation and bounds compressed and uncompressed dimensions.
+2. YuNet detects the primary face (with rotation, tilt, low-light CLAHE, and tight-crop border padding rescue) and fuses 5-point aligned SFace + dlib ResNet embeddings.
+3. The ranker deduplicates repeated portraits by person key, supports Standard and Cross-gender modes (with explicit fallback notice if gender cues are uncertain), and returns the top `10` distinct lookalikes alongside physical region comparisons (`Eye & Brow Frame`, `Jaw & Face Contour`, `Nose & Mid-Face`, `Mouth & Lower Third`).
+4. User photos are processed purely in memory and never saved to disk. Comparison posters are rendered on demand in the browser.
 
-Uploads are processed without saving them to disk. Both the comparison preview and share card are session data. The browser creates the share card on demand.
-
-## Portrait gallery
-
-The index includes **7,743 portraits** of **5,137 named public figures**. This update added 22 face-centered public-domain portraits, with per-file sources and licenses in [the portrait manifest](static/portraits/manifest.json). The opening uses public-domain gallery portraits. The sample button runs a search from an attributed NASA portrait of Mae Jemison.
-
-To add sources to the shipped index, install the indexing dependencies and build using the existing manifest plus the new records. Existing entries are reused when their URLs remain in the input manifest.
+## Rebuild or expand the portrait archive
 
 ```sh
 pip install -r requirements-dev.txt
-
-# Refresh the shipped collection using its local portrait copies.
 python create_db.py --remote-only --remote-manifest remote_faces.json --include-bundled --dedup-threshold 0.94
-
-# Discover supplemental candidates for review and merge into your build manifest.
-python fetch_faces.py --source celebrities --remote-manifest remote_candidates.json --discover-only --limit 12500
 ```
-
-Use the same manifest for index and portrait metadata. The match API evaluates the full gallery to report its similarity percentile.
 
 ## Validate
 
 ```sh
+for f in static/js/*.js static/js/spiral/*.js; do node --check "$f"; done
+python -m py_compile app.py face_utils.py
 python -m pytest -q
-node --check static/main.js
 ```
 
-See [the design system](DESIGN.md) for the studio’s visual direction.
+See [`DESIGN.md`](DESIGN.md) for the UI architecture and visual system.

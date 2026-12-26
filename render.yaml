@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: photocopy
+    runtime: docker
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: FLASK_DEBUG
+        value: "false"
+      - key: FLASK_SECRET_KEY
+        generateValue: true
+      - key: REMOTE_ONLY_DB
+        value: "true"
+      - key: MAX_UPLOAD_BYTES
+        value: "16777216"
+      - key: OPENCV_THREADS
+        value: "1"
+      - key: LOG_LEVEL
+        value: INFO
