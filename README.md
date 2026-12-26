@@ -1,5 +1,7 @@
 # Photocopy
 
+[Open PhotoCOPY](https://photocopy-in.onrender.com/)
+
 Find your closest celebrity lookalike from a portrait upload or webcam capture across **7,743** indexed portraits (**5,137** named public figures), compare the top **10** matches in a light-theme 3D Spiral, explore plain-language facial feature resemblances, and download a shareable comparison poster.
 
 Built by [S Murugan](https://murugnn.vercel.app/) with Team WithoutCHAYA · [Buy me a coffee](https://buymeacoffee.com/murugnn9d)

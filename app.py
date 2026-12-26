@@ -53,6 +53,8 @@ logging.basicConfig(
 )
 logger = logging.getLogger("photocopy")
 
+CANONICAL_HOME = "https://photocopy-in.onrender.com/"
+
 THUMB_CACHE_MAX_ITEMS = max(32, int(os.environ.get("THUMB_CACHE_MAX_ITEMS", "160")))
 THUMB_SIZE_THRESHOLD_BYTES = 220 * 1024
 THUMB_MAX_DIM = 560
@@ -461,10 +463,25 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         )
         return render_template(
             "index.html",
+            canonical_url=CANONICAL_HOME,
             faces_count=faces_count,
             people_count=idx.named_person_count if idx is not None else 0,
             upload_limit=current_app.config["MAX_CONTENT_LENGTH"],
             initial_gallery=initial_gallery,
+        )
+
+    @app.get("/robots.txt")
+    def robots():
+        return Response(f"User-agent: *\nAllow: /\nSitemap: {CANONICAL_HOME}sitemap.xml\n", mimetype="text/plain")
+
+    @app.get("/sitemap.xml")
+    def sitemap():
+        return Response(
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+            f'  <url><loc>{CANONICAL_HOME}</loc></url>\n'
+            '</urlset>\n',
+            mimetype="application/xml",
         )
 
     @app.route("/gallery")
