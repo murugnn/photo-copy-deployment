@@ -2,7 +2,7 @@ services:
   - type: web
     name: photocopy
     runtime: docker
-    plan: starter
+    plan: free
     healthCheckPath: /health
     envVars:
       - key: FLASK_DEBUG
@@ -15,5 +15,13 @@ services:
         value: "16777216"
       - key: OPENCV_THREADS
         value: "1"
+      - key: MALLOC_ARENA_MAX
+        value: "2"
+      - key: WEB_CONCURRENCY
+        value: "1"
+      - key: GUNICORN_THREADS
+        value: "2"
+      - key: THUMB_CACHE_MAX_ITEMS
+        value: "120"
       - key: LOG_LEVEL
         value: INFO

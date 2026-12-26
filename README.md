@@ -17,10 +17,13 @@ gunicorn --bind 0.0.0.0:5000 --workers=1 --threads=4 --timeout=60 --preload app:
 
 Open http://localhost:5000. Camera capture works over localhost and HTTPS. `GET /health` reports the loaded Dual-Engine index and models.
 
-## Deploy with Docker or Render
+## Deploy directly from GitHub on Render (Free plan)
 
-The container listens dynamically on `${PORT:-5000}`, exposes `GET /health`, and excludes offline build scripts and unbundled raw folders via `.dockerignore`. Deploy directly using [`Dockerfile`](Dockerfile) or [`render.yaml`](render.yaml):
+Render builds directly from your GitHub repository on every push via [`Dockerfile`](Dockerfile) and [`render.yaml`](render.yaml)—no manual Docker Hub push needed. The container binds dynamically to `${PORT:-5000}`, exposes `GET /health`, limits `MALLOC_ARENA_MAX=2` and caches to fit inside 512 MB RAM, and excludes unbundled local assets via `.dockerignore`.
 
+Deploy via Render Blueprint: `https://dashboard.render.com/blueprint/new?repo=https://github.com/murugnn/photo-copy-deployment`
+
+Local container check:
 ```sh
 docker build -t photocopy .
 docker run --rm -p 5000:5000 photocopy

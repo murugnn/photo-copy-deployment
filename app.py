@@ -53,7 +53,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger("photocopy")
 
-THUMB_CACHE_MAX_ITEMS = 512
+THUMB_CACHE_MAX_ITEMS = max(32, int(os.environ.get("THUMB_CACHE_MAX_ITEMS", "160")))
 THUMB_SIZE_THRESHOLD_BYTES = 220 * 1024
 THUMB_MAX_DIM = 560
 
@@ -331,8 +331,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     app.extensions["face_pipeline"] = pipeline
     app.extensions["gender_net"] = gender_net
     app.extensions["gender_lock"] = threading.Lock()
-    app.extensions["thumb_cache"] = _ThumbnailCache()
-    app.extensions["landmark_cache"] = _BoundedLRUCache(max_items=512)
+    app.extensions["thumb_cache"] = _ThumbnailCache(max_items=THUMB_CACHE_MAX_ITEMS)
+    app.extensions["landmark_cache"] = _BoundedLRUCache(max_items=256)
     app.extensions["bundled_portraits"] = load_bundled_portraits()
 
     def _build_gallery_indices(

@@ -434,13 +434,16 @@ class FacePipeline:
         self.has_yunet = os.path.exists(yunet_path)
         self.has_sface = os.path.exists(sface_path)
         self._tls = threading.local()
+        self._yunet_lock = threading.Lock()
+        self._sface_lock = threading.Lock()
+        self._yunet = None
+        self._sface = None
 
     def _get_yunet(self, score_thresh: float | None = None):
         if not self.has_yunet:
             return None
-        det = getattr(self._tls, "yunet", None)
-        if det is None:
-            det = cv2.FaceDetectorYN.create(
+        if self._yunet is None:
+            self._yunet = cv2.FaceDetectorYN.create(
                 self.yunet_path,
                 "",
                 (320, 320),
@@ -448,21 +451,18 @@ class FacePipeline:
                 self.nms_threshold,
                 5000,
             )
-            self._tls.yunet = det
         if score_thresh is not None:
-            det.setScoreThreshold(score_thresh)
+            self._yunet.setScoreThreshold(score_thresh)
         else:
-            det.setScoreThreshold(self.score_threshold)
-        return det
+            self._yunet.setScoreThreshold(self.score_threshold)
+        return self._yunet
 
     def _get_sface(self):
         if not self.has_sface:
             return None
-        rec = getattr(self._tls, "sface", None)
-        if rec is None:
-            rec = cv2.FaceRecognizerSF.create(self.sface_path, "")
-            self._tls.sface = rec
-        return rec
+        if self._sface is None:
+            self._sface = cv2.FaceRecognizerSF.create(self.sface_path, "")
+        return self._sface
 
     def _detect_single_orientation(
         self,
@@ -472,11 +472,12 @@ class FacePipeline:
         score_thresh: float | None = None,
     ) -> tuple[tuple[int, int, int, int], np.ndarray | None, float] | None:
         height, width = image_rgb.shape[:2]
-        yunet = self._get_yunet(score_thresh=score_thresh)
-        if yunet is not None:
+        if self.has_yunet:
             bgr = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2BGR)
-            yunet.setInputSize((width, height))
-            _, faces = yunet.detect(bgr)
+            with self._yunet_lock:
+                yunet = self._get_yunet(score_thresh=score_thresh)
+                yunet.setInputSize((width, height))
+                _, faces = yunet.detect(bgr)
             if faces is not None and len(faces) > 0:
                 valid = [
                     row
@@ -664,15 +665,16 @@ class FacePipeline:
                 dlib_vec = _l2_normalize(dl)
 
         sface_vec = None
-        sface = self._get_sface()
-        if sface is not None:
+        if self.has_sface:
             bgr = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2BGR)
-            if yunet_row is not None:
-                aligned = sface.alignCrop(bgr, yunet_row)
-            else:
-                top, right, bottom, left = face_box
-                aligned = cv2.resize(bgr[top:bottom, left:right], (112, 112))
-            feat = sface.feature(aligned).flatten().astype(np.float32)
+            with self._sface_lock:
+                sface = self._get_sface()
+                if yunet_row is not None:
+                    aligned = sface.alignCrop(bgr, yunet_row)
+                else:
+                    top, right, bottom, left = face_box
+                    aligned = cv2.resize(bgr[top:bottom, left:right], (112, 112))
+                feat = sface.feature(aligned).flatten().astype(np.float32)
             sface_vec = _l2_normalize(feat)
 
         return dlib_vec, sface_vec
