@@ -12,7 +12,6 @@ import time
 import urllib.error
 import urllib.request
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
 from itertools import zip_longest
 from typing import Any
 
@@ -42,6 +41,7 @@ from face_utils import (
     load_image_rgb,
     load_bundled_portraits,
     PORTRAIT_FOLDER,
+    STANDARD_SFACE_WEIGHT,
 )
 
 load_dotenv()
@@ -112,11 +112,16 @@ class UploadRequest(Request):
 
 
 def _smart_crop_to_jpeg(
-    source, pipeline_obj: FacePipeline, cache_size: int = THUMB_MAX_DIM
+    source, pipeline_obj: FacePipeline, cache_size: int = THUMB_MAX_DIM,
+    landmark_cache: _BoundedLRUCache | None = None, cache_key: str | None = None,
 ) -> tuple[bytes, str]:
     """Decode at bounded resolution, then frame the face in a 4:5 portrait."""
     rgb = load_image_rgb(source, max_dimension=800)
     det = pipeline_obj.detect_primary_face(rgb, allow_hog_fallback=False)
+    if det is not None and landmark_cache is not None and cache_key is not None:
+        landmarks = extract_landmark_profile(rgb, det[0])
+        if landmarks:
+            landmark_cache.put(cache_key, landmarks)
     portrait = crop_portrait(Image.fromarray(rgb), det[0] if det else None)
     portrait.thumbnail((cache_size, cache_size), Image.Resampling.LANCZOS)
     buf = io.BytesIO()
@@ -208,9 +213,8 @@ def find_best_matches(
             200,
         )
 
-    p_final: float | None = None
     if isinstance(gender_net, GenderClassifier):
-        user_gender, p_final = gender_net.classify_with_embedding(
+        user_gender, _ = gender_net.classify_with_embedding(
             oriented_rgb,
             primary_box,
             yunet_row=yunet_row,
@@ -228,7 +232,6 @@ def find_best_matches(
             yunet_row=yunet_row,
         )
 
-    gender_uncertain = False
     extract_diag = {}
     if hasattr(pipeline, "get_last_diagnostics"):
         raw_diag = pipeline.get_last_diagnostics()
@@ -238,7 +241,6 @@ def find_best_matches(
     if context_out is not None:
         context_out.update(
             {
-                "query_vec": query_vec,
                 "oriented_rgb": oriented_rgb,
                 "primary_box": primary_box,
                 "extract_diag": extract_diag,
@@ -246,29 +248,23 @@ def find_best_matches(
         )
 
     cross_gender_applied = False
-    if secret_mode:
-        target_user_gender = user_gender
-        if target_user_gender not in ("Male", "Female") and p_final is not None:
-            target_user_gender = "Male" if p_final >= 0.50 else "Female"
-            gender_uncertain = True
-
-        if target_user_gender in ("Male", "Female"):
-            similarities, _ = face_index._query_similarities(query_vec, neutral=True)
-            matches = face_index.cross_gender_matches(
-                query_vec=query_vec,
-                user_gender=target_user_gender,
-                db_folder=db_folder,
-                gender_net=gender_net,
-                pipeline=pipeline,
-                net_lock=net_lock,
-                top_k=top_k,
-                diversity_threshold=0.72,
-                similarities=similarities,
-            )
-            cross_gender_applied = bool(matches)
+    if secret_mode and user_gender in ("Male", "Female"):
+        similarities, _ = face_index._query_similarities(query_vec, neutral=True)
+        matches = face_index.cross_gender_matches(
+            query_vec=query_vec,
+            user_gender=user_gender,
+            db_folder=db_folder,
+            gender_net=gender_net,
+            pipeline=pipeline,
+            net_lock=net_lock,
+            top_k=top_k,
+            diversity_threshold=0.72,
+            similarities=similarities,
+        )
+        cross_gender_applied = bool(matches)
 
     if not cross_gender_applied:
-        similarities, _ = face_index._query_similarities(query_vec)
+        similarities, _ = face_index._query_similarities(query_vec, sface_weight=STANDARD_SFACE_WEIGHT)
         matches = face_index.best_matches(
             query_vec,
             top_k=top_k,
@@ -278,11 +274,7 @@ def find_best_matches(
         )
 
     if context_out is not None:
-        context_out.update(
-            all_sims=similarities,
-            cross_gender_applied=cross_gender_applied,
-            gender_uncertain=gender_uncertain,
-        )
+        context_out["cross_gender_applied"] = cross_gender_applied
     if not matches:
         return [], user_gender, "No matches are available right now.", 200
     return matches, user_gender, None, 200
@@ -624,7 +616,10 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
         try:
             raw_bytes = _fetch_remote_bytes(target_url, timeout=4.0, retries=0)
-            data, etag = _smart_crop_to_jpeg(io.BytesIO(raw_bytes), current_app.extensions["face_pipeline"])
+            data, etag = _smart_crop_to_jpeg(
+                io.BytesIO(raw_bytes), current_app.extensions["face_pipeline"],
+                landmark_cache=current_app.extensions["landmark_cache"], cache_key=target_url,
+            )
         except (OSError, ValueError, Image.DecompressionBombError) as exc:
             logger.info("Remote portrait unavailable for index %d: %s", entry_idx, exc)
             abort(502)
@@ -673,16 +668,12 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         if error:
             return jsonify({"success": False, "error": error}), status_code
 
-        query_vec = match_ctx.get("query_vec")
         oriented_rgb = match_ctx.get("oriented_rgb")
         primary_box = match_ctx.get("primary_box")
         extract_diag = match_ctx.get("extract_diag") or {}
-        gender_uncertain = bool(match_ctx.get("gender_uncertain", False))
 
-        all_sims = match_ctx.get("all_sims")
         cross_gender_applied = bool(match_ctx.get("cross_gender_applied", False))
         bundled_portraits = current_app.extensions["bundled_portraits"]
-        thumb_cache: _ThumbnailCache = current_app.extensions["thumb_cache"]
         landmark_cache: _BoundedLRUCache = current_app.extensions["landmark_cache"]
         user_profile = None
         preview = None
@@ -694,70 +685,25 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             preview = base64.b64encode(preview_buffer.getvalue()).decode("ascii")
             user_profile = extract_landmark_profile(oriented_rgb, primary_box)
 
-        # Resolve physical landmark profiles for matched candidates (bundled -> cached -> quick remote fetch for top matches)
+        # Rank results from the index without waiting for portrait hosts.
+        # The image proxy records landmarks when it serves a remote portrait.
         cand_profiles: dict[str, Any] = {}
-        missing_remote: list[str] = []
         db_folder = os.path.abspath(current_app.config["DB_FOLDER"])
-        is_testing = bool(current_app.config.get("TESTING"))
-        for _, fname in matches:
-            bundled = bundled_portraits.get(fname)
-            if bundled and bundled.get("landmarks"):
-                cand_profiles[fname] = bundled["landmarks"]
-                continue
-            cached_lm = landmark_cache.get(fname)
-            if cached_lm is not None:
-                cand_profiles[fname] = cached_lm
-                continue
-            cached_thumb = thumb_cache.get(fname)
-            if cached_thumb is not None:
-                try:
-                    c_rgb = load_image_rgb(io.BytesIO(cached_thumb[0]), max_dimension=560)
-                    c_det = pipeline_obj.detect_primary_face(c_rgb, allow_hog_fallback=False)
-                    if c_det:
-                        lm = extract_landmark_profile(c_rgb, c_det[0])
-                        if lm:
-                            landmark_cache.put(fname, lm)
-                            cand_profiles[fname] = lm
-                            continue
-                except Exception:
-                    pass
-            if fname.startswith(("http://", "https://")) and not is_testing and len(missing_remote) < 5:
-                missing_remote.append(fname)
-            elif not fname.startswith(("http://", "https://")):
-                local_path = os.path.join(db_folder, fname)
-                if os.path.isfile(local_path):
+        if user_profile is not None:
+            for _, fname in matches:
+                profile = bundled_portraits.get(fname, {}).get("landmarks") or landmark_cache.get(fname)
+                if profile is None and not fname.startswith(("http://", "https://")):
                     try:
-                        c_rgb = load_image_rgb(local_path, max_dimension=560)
+                        c_rgb = load_image_rgb(os.path.join(db_folder, fname), max_dimension=560)
                         c_det = pipeline_obj.detect_primary_face(c_rgb, allow_hog_fallback=False)
                         if c_det:
-                            lm = extract_landmark_profile(c_rgb, c_det[0])
-                            if lm:
-                                landmark_cache.put(fname, lm)
-                                cand_profiles[fname] = lm
-                    except Exception:
+                            profile = extract_landmark_profile(c_rgb, c_det[0])
+                            if profile:
+                                landmark_cache.put(fname, profile)
+                    except (OSError, ValueError, Image.DecompressionBombError, cv2.error):
                         pass
-
-        if missing_remote and user_profile is not None:
-            def _fetch_cand(url_str: str) -> tuple[str, bytes | None]:
-                try:
-                    return url_str, _fetch_remote_bytes(url_str, timeout=2.0, retries=0)
-                except Exception:
-                    return url_str, None
-
-            with ThreadPoolExecutor(max_workers=4) as pool_exec:
-                for url_str, raw_bytes in pool_exec.map(_fetch_cand, missing_remote):
-                    if not raw_bytes:
-                        continue
-                    try:
-                        c_rgb = load_image_rgb(io.BytesIO(raw_bytes), max_dimension=560)
-                        c_det = pipeline_obj.detect_primary_face(c_rgb, allow_hog_fallback=False)
-                        if c_det:
-                            lm = extract_landmark_profile(c_rgb, c_det[0])
-                            if lm:
-                                landmark_cache.put(url_str, lm)
-                                cand_profiles[url_str] = lm
-                    except Exception:
-                        pass
+                if profile:
+                    cand_profiles[fname] = profile
 
         use_legacy_pct = idx is not None and idx.engine_mode == "dlib_legacy"
         top_matches = []
@@ -780,27 +726,13 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 img_url = url_for("serve_face", filename=fname)
                 share_url = img_url
 
-            explanation = (
-                idx.explain_match(
-                    filename=fname,
-                    match_score=score_val,
-                    match_percent=pct,
-                    rank=rank_idx,
-                    query_vec=query_vec,
-                    cross_gender=cross_gender_applied,
-                    all_sims=all_sims,
-                    user_profile=user_profile,
-                    cand_profile=cand_profiles.get(fname),
-                    extract_diag=extract_diag,
-                    gender_uncertain=gender_uncertain,
-                )
-                if idx is not None and query_vec is not None
-                else {
-                    "reason_summary": f"Closest lookalike match ({pct}%).",
-                    "match_reasons": [],
-                    "difference_note": "",
-                    "photo_note": "",
-                }
+            explanation = idx.explain_match(
+                filename=fname,
+                match_percent=pct,
+                rank=rank_idx,
+                user_profile=user_profile,
+                cand_profile=cand_profiles.get(fname),
+                extract_diag=extract_diag,
             )
 
             top_matches.append(

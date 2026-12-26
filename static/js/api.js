@@ -98,12 +98,5 @@ export async function requestCelebrityMatches({ blob, crossGender, signal }) {
         throw new Error('No clear match was returned. Try another front-facing photo.');
     }
 
-    // Guarantee strict descending percentage ranking so Spiral & Detail always start on the #1 highest match
-    const matches = [...rawMatches].sort((a, b) => {
-        const sa = Number.isFinite(a?.match_percent) ? a.match_percent : -1;
-        const sb = Number.isFinite(b?.match_percent) ? b.match_percent : -1;
-        return sb - sa;
-    });
-
-    return { data, matches };
+    return { data, matches: rawMatches };
 }

@@ -12,6 +12,8 @@ from PIL import Image
 import app as app_module
 from face_utils import (
     FaceIndex,
+    FacePipeline,
+    GenderClassifier,
     cosine_to_percent,
     deduplicate_vectors,
     detect_gender,
@@ -375,6 +377,31 @@ def test_find_match_normal_secret_and_concurrent(tmp_path):
         assert resp.get_json()["success"] is True
 
 
+def test_match_does_not_fetch_portraits_or_guess_an_uncertain_cross_gender_group(tmp_path):
+    flask_app, _, _, _ = _build_test_app(tmp_path)
+    index = flask_app.extensions["face_index"]
+    index.filenames = tuple(f"https://example.org/{name}" for name in index.filenames)
+    index.filename_to_idx = {name: i for i, name in enumerate(index.filenames)}
+    classifier = MagicMock(spec=GenderClassifier)
+    classifier.classify_with_embedding.return_value = ("Unknown", 0.51)
+    flask_app.extensions["gender_net"] = classifier
+    flask_app.config["TESTING"] = False
+    with patch.object(app_module, "_fetch_remote_bytes") as fetch, patch.object(
+        app_module, "extract_landmark_profile", return_value={"eye_brow": (0.5, 0.2, 0.3)}
+    ):
+        response = flask_app.test_client().post(
+            "/find-match",
+            data={"file": (io.BytesIO(_make_jpeg_bytes()), "photo.jpg"), "cross_gender": "true"},
+        )
+    fetch.assert_not_called()
+    result = response.get_json()
+    assert result["success"] is True
+    assert result["cross_gender_applied"] is False
+    assert result["matched_image_url"].endswith("/male_star.jpg")
+    reasons = result["top_matches"][0]["match_reasons"]
+    assert [reason["trait"] for reason in reasons] == ["Overall facial resemblance"]
+
+
 def test_degraded_503_when_index_missing():
     degraded_app = app_module.create_app(
         {
@@ -485,8 +512,6 @@ def test_gender_classifier_onnx_and_embedding_probe():
 
 
 def test_normal_matching_gender_affinity_and_low_light_clahe():
-    from face_utils import FacePipeline
-
     # Same-gender affinity prefers Male match over a slightly closer Female match
     q = _unit_vec(100, dim=256)
     opp_close = q + 0.05 * _unit_vec(101, dim=256)
@@ -508,6 +533,55 @@ def test_normal_matching_gender_affinity_and_low_light_clahe():
     assert FacePipeline._enhance_low_light_rgb(dark_img, (10, 100, 100, 10)) is not None
     assert FacePipeline._enhance_low_light_rgb(bright_img, (10, 100, 100, 10)) is None
 
+
+def test_face_augmentation_keeps_the_primary_subject():
+    pipeline = FacePipeline()
+    rgb = np.full((120, 200, 3), 25, dtype=np.uint8)
+    face_box = (12, 80, 92, 10)
+    row = np.asarray([10, 12, 70, 80, 26, 36, 61, 37, 45, 56, 32, 72, 57, 73, 0.98], dtype=np.float32)
+    original = row.copy()
+    dlib_vec = _unit_vec(75)
+    sface_vec = _unit_vec(76)
+    with patch.object(pipeline, "detect_primary_face", return_value=(face_box, row, 90)) as detect, patch.object(
+        pipeline, "_extract_single", return_value=(dlib_vec, sface_vec)
+    ) as encode:
+        result = pipeline.extract_features(rgb, use_flip_tta=True, enhance_lighting=True)
+
+    assert result is not None
+    assert result[2] == face_box
+    detect.assert_called_once()
+    assert [call.args[1] for call in encode.call_args_list] == [face_box, face_box, (12, 190, 92, 120)]
+    mirrored = encode.call_args_list[-1].args[2]
+    np.testing.assert_allclose(mirrored[4:14], [138, 37, 173, 36, 154, 56, 142, 73, 167, 72])
+    np.testing.assert_array_equal(row, original)
+
+
+def test_detector_relaxes_thresholds_without_another_forward_pass():
+    pipeline = FacePipeline()
+    pipeline.has_yunet = True
+    rgb = np.zeros((120, 160, 3), dtype=np.uint8)
+    detector = MagicMock()
+    detector.detect.return_value = (1, np.asarray([[20, 30, 36, 42, *([0] * 10), 0.52]], dtype=np.float32))
+    with patch.object(pipeline, "_get_yunet", return_value=detector):
+        detected = pipeline.detect_primary_face(rgb, allow_hog_fallback=False)
+    detector.detect.assert_called_once()
+    assert detected is not None and detected[0] == (30, 56, 72, 20)
+
+
+def test_standard_similarity_weights_normalized_branches():
+    dlib = np.eye(128, dtype=np.float32)[:2]
+    sface = np.eye(128, dtype=np.float32)[1::-1]
+    index = FaceIndex(["dlib.jpg", "sface.jpg"], fuse_embeddings(dlib, sface))
+    query = index.encode_query(dlib[0], sface[1])
+
+    similarities, partial = index._query_similarities(query, sface_weight=0.56)
+    assert partial is False
+    np.testing.assert_allclose(similarities, [0.44, 0.56], atol=1e-6)
+
+    query = index.encode_query(dlib[0], None)
+    similarities, partial = index._query_similarities(query, sface_weight=0.56)
+    assert partial is True
+    np.testing.assert_allclose(similarities, [1.0, 0.0], atol=1e-6)
 
 def test_remote_url_index_and_fetch_faces_parsers(tmp_path):
     import json
@@ -777,10 +851,8 @@ def test_single_branch_rescue_landmark_explanations_and_borderline_cross_gender(
 
     expl = idx.explain_match(
         filename="https://cdn.example.org/c1.jpg",
-        match_score=0.88,
         match_percent=91,
         rank=1,
-        query_vec=fused[0],
         user_profile=u_prof,
         cand_profile=c_prof,
         extract_diag={"lighting_boosted": True, "roll_leveled": True},
@@ -822,7 +894,7 @@ def test_single_branch_rescue_landmark_explanations_and_borderline_cross_gender(
     ).get_json()
     assert res["success"] is True
     assert res["reason_summary"]
-    assert len(res["match_reasons"]) >= 2
+    assert [reason["trait"] for reason in res["match_reasons"]] == ["Overall facial resemblance"]
     assert res["top_matches"][0]["difference_note"]
     assert "tight-crop border padding" in res["photo_note"]
 

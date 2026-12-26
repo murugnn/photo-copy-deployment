@@ -32,7 +32,7 @@
     <script src="{{ url_for('static', filename='vendor/gsap/gsap.min.js') }}" defer></script>
     <script src="{{ url_for('static', filename='vendor/gsap/Observer.min.js') }}" defer></script>
     <script id="initialGalleryData" type="application/json">{{ initial_gallery | tojson }}</script>
-    <script type="module" src="{{ url_for('static', filename='js/app.js', v=8) }}"></script>
+    <script type="module" src="{{ url_for('static', filename='js/app.js', v=9) }}"></script>
 </head>
 <body>
     <a class="skip-link" href="#studioStage">Skip to portrait finder</a>
@@ -175,7 +175,7 @@
                 <!-- Phase C Celebrity Name Caption (Top of Active Portrait in Spiral) -->
                 <div class="spiral-focus-caption" id="spiralResultMeta" hidden>
                     <div class="spiral-rank-row">
-                        <span class="spiral-top-badge" id="spiralTopBadge">Highest similarity</span>
+                        <span class="spiral-top-badge" id="spiralTopBadge">Top match</span>
                         <span class="spiral-rank-line" id="spiralRankLine">Match 01 / 10</span>
                     </div>
                     <h2 class="spiral-match-name" id="spiralMatchName">Celebrity Name</h2>
@@ -209,7 +209,7 @@
                 <div class="detail-topbar">
                     <button class="pill-btn pill-btn-secondary" id="detailBackBtn" type="button">{{ icon('arrow-left', 16) }} Return to spiral</button>
                     <div class="detail-rank-cluster">
-                        <span class="spiral-top-badge" id="detailTopBadge" hidden>Highest similarity</span>
+                        <span class="spiral-top-badge" id="detailTopBadge" hidden>Top match</span>
                         <span class="detail-rank-status" id="detailRankStatus">Match 01 / 10</span>
                     </div>
                     <button class="pill-btn pill-btn-primary" id="detailNewSearchBtn" type="button">New photo</button>
@@ -309,7 +309,7 @@
     <dialog class="cosmos-dialog" id="scoreInfoModal" aria-labelledby="scoreInfoTitle">
         <div class="dialog-body">
             <div class="dialog-head">
-                <h2 id="scoreInfoTitle">Shared facial features</h2>
+                <h2 id="scoreInfoTitle">Resemblance breakdown</h2>
                 <button class="icon-pill-btn" id="closeScoreInfoX" type="button" aria-label="Close facial features breakdown">{{ icon('close', 18) }}</button>
             </div>
             <p class="score-lead-note" id="scoreInfoLiveNote"></p>

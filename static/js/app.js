@@ -4,7 +4,7 @@ import {
     getPortraitSources,
     preparePortraitBlob,
     requestCelebrityMatches,
-} from './api.js';
+} from './api.js?v=9';
 import { RibbonStage } from './ribbonStage.js';
 import { UploadController } from './uploadController.js?v=7';
 import { SpiralScene } from './spiral/SpiralScene.js';
@@ -232,15 +232,15 @@ class PhotoCopyApp {
         }
 
         const noticeBanner = document.getElementById('spiralNoticeBanner');
+        const notices = [];
         if (data.cross_gender && data.cross_gender_applied === false) {
-            noticeBanner.textContent = 'Cross-gender matching was unavailable for this photo. Showing closest gallery matches.';
-            noticeBanner.hidden = false;
-        } else if (data.multiple_faces) {
-            noticeBanner.textContent = 'Multiple faces detected. Matching primary foreground face.';
-            noticeBanner.hidden = false;
-        } else {
-            noticeBanner.hidden = true;
+            notices.push('Cross-gender matching was unavailable for this photo. Showing closest gallery matches.');
         }
+        if (data.multiple_faces) {
+            notices.push('Multiple faces detected. The result uses the main face. Crop to one person to match someone else.');
+        }
+        noticeBanner.textContent = notices.join(' ');
+        noticeBanner.hidden = notices.length === 0;
 
         this.setSpiralHudPhase('results');
         this.syncSpiralHudMatch(this.matches[0], 0);
@@ -305,7 +305,7 @@ class PhotoCopyApp {
         const single = total <= 1;
         document.getElementById('spiralPrevBtn').disabled = single || index <= 0;
         document.getElementById('spiralNextBtn').disabled = single || index >= total - 1;
-        this.srAnnouncement.textContent = `${isTop ? 'Top similarity match. ' : ''}Match ${index + 1} of ${total}: ${name}${score !== null ? `, ${score}% similarity` : ''}.`;
+        this.srAnnouncement.textContent = `${isTop ? 'Top match. ' : ''}Match ${index + 1} of ${total}: ${name}${score !== null ? `, ${score}% similarity` : ''}.`;
 
         if (this.webglBroken) {
             this.fallbackGrid.querySelectorAll('.fallback-card').forEach((card, i) => {

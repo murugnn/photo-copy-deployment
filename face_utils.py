@@ -57,6 +57,7 @@ DEFAULT_MAX_IMAGE_DIM = 1280
 MAX_IMAGE_PIXELS = 36_000_000
 DEFAULT_W_DLIB = 0.60
 DEFAULT_W_SFACE = 0.40
+STANDARD_SFACE_WEIGHT = 0.56
 ANN_THRESHOLD_COUNT = 25000
 
 
@@ -464,61 +465,46 @@ class FacePipeline:
             self._sface = cv2.FaceRecognizerSF.create(self.sface_path, "")
         return self._sface
 
-    def _detect_single_orientation(
+    def _detect_yunet_faces(
         self,
         image_rgb: np.ndarray,
-        min_box_size: int = 24,
-        allow_hog_fallback: bool = True,
-        score_thresh: float | None = None,
+        min_box_size: int,
+        allow_deep_retry: bool,
     ) -> tuple[tuple[int, int, int, int], np.ndarray | None, float] | None:
+        if not self.has_yunet:
+            return None
         height, width = image_rgb.shape[:2]
-        if self.has_yunet:
-            bgr = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2BGR)
-            with self._yunet_lock:
-                yunet = self._get_yunet(score_thresh=score_thresh)
-                yunet.setInputSize((width, height))
-                _, faces = yunet.detect(bgr)
-            if faces is not None and len(faces) > 0:
-                valid = [
-                    row
-                    for row in faces
-                    if row[2] >= min_box_size and row[3] >= min_box_size
-                ]
-                if valid:
-                    best = max(valid, key=lambda r: float(r[2] * r[3]) * float(r[14]))
-                    x, y, bw, bh = (int(round(v)) for v in best[:4])
-                    top = max(0, y)
-                    left = max(0, x)
-                    bottom = min(height, y + bh)
-                    right = min(width, x + bw)
-                    if bottom > top and right > left:
-                        primary_area = bw * bh
-                        self._tls.multiple_faces = any(
-                            row is not best
-                            and row[14] >= 0.75
-                            and row[2] * row[3] >= primary_area * 0.35
-                            for row in valid
-                        )
-                        quality = float(
-                            np.sqrt(max(1, (bottom - top) * (right - left))) * float(best[14])
-                        )
-                        return (top, right, bottom, left), best, quality
+        tiers = [(self.score_threshold, min_box_size), (0.45, min_box_size)]
+        if allow_deep_retry:
+            tiers.append((0.28, max(16, min(min_box_size, 18))))
 
-        if not allow_hog_fallback:
+        # Confidence and size tiers reuse the same detector output.
+        bgr = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2BGR)
+        with self._yunet_lock:
+            yunet = self._get_yunet(score_thresh=min(threshold for threshold, _ in tiers))
+            yunet.setInputSize((width, height))
+            _, faces = yunet.detect(bgr)
+        if faces is None:
             return None
 
-        hog_faces = face_recognition.face_locations(image_rgb, number_of_times_to_upsample=1)
-        if not hog_faces:
-            return None
-        best_hog = max(
-            hog_faces,
-            key=lambda b: max(0, b[2] - b[0]) * max(0, b[1] - b[3]),
-        )
-        top, right, bottom, left = best_hog
-        if min(bottom - top, right - left) < min_box_size:
-            return None
-        quality = float(np.sqrt(max(1, (bottom - top) * (right - left))) * 0.75)
-        return best_hog, None, quality
+        for threshold, side in tiers:
+            valid = []
+            for row in faces:
+                if row[14] < threshold or min(row[2], row[3]) < side:
+                    continue
+                x, y, bw, bh = (int(round(v)) for v in row[:4])
+                box = (max(0, y), min(width, x + bw), min(height, y + bh), max(0, x))
+                top, right, bottom, left = box
+                if min(right - left, bottom - top) >= side * 0.5:
+                    valid.append(((right - left) * (bottom - top), row, box))
+            if valid:
+                area, best, box = max(valid, key=lambda candidate: candidate[0] * float(candidate[1][14]))
+                self._tls.multiple_faces = any(
+                    row is not best and row[14] >= 0.75 and other_area >= area * 0.35
+                    for other_area, row, _ in valid
+                )
+                return box, best, float(np.sqrt(area) * best[14])
+        return None
 
     def detect_primary_face(
         self,
@@ -529,42 +515,25 @@ class FacePipeline:
     ) -> tuple[tuple[int, int, int, int], np.ndarray | None, float] | None:
         """Detects the primary face in `image_rgb`, trying adaptive thresholds & rescue fallbacks if needed."""
         self._tls.multiple_faces = False
-        res = self._detect_single_orientation(
-            image_rgb,
-            min_box_size=min_box_size,
-            allow_hog_fallback=False,
-            score_thresh=self.score_threshold,
-        )
-        if res is not None:
-            return res
-        res = self._detect_single_orientation(
-            image_rgb,
-            min_box_size=min_box_size,
-            allow_hog_fallback=allow_hog_fallback and not allow_deep_retry,
-            score_thresh=0.45,
-        )
-        if res is not None or not allow_deep_retry:
-            return res
+        detected = self._detect_yunet_faces(image_rgb, min_box_size, allow_deep_retry)
+        if detected is not None or not allow_hog_fallback:
+            return detected
+        return self._detect_hog_face(image_rgb, 16 if allow_deep_retry else min_box_size, allow_deep_retry)
 
-        # Deep rescue passes for ultra-tight, dark, or tiny real-world selfies
-        res = self._detect_single_orientation(
-            image_rgb,
-            min_box_size=max(16, min(min_box_size, 18)),
-            allow_hog_fallback=False,
-            score_thresh=0.28,
+    def _detect_hog_face(
+        self, image_rgb: np.ndarray, min_box_size: int, deep: bool
+    ) -> tuple[tuple[int, int, int, int], None, float] | None:
+        faces = face_recognition.face_locations(image_rgb, number_of_times_to_upsample=2 if deep else 1)
+        usable = sorted(
+            ((bottom - top) * (right - left), (top, right, bottom, left))
+            for top, right, bottom, left in faces
+            if min(bottom - top, right - left) >= min_box_size
         )
-        if res is not None:
-            return res
-
-        if allow_hog_fallback:
-            hog_faces = face_recognition.face_locations(image_rgb, number_of_times_to_upsample=2)
-            if hog_faces:
-                best_hog = max(hog_faces, key=lambda b: max(0, b[2] - b[0]) * max(0, b[1] - b[3]))
-                t, r, b, l = best_hog
-                if min(b - t, r - l) >= 16:
-                    q = float(np.sqrt(max(1, (b - t) * (r - l))) * 0.72)
-                    return best_hog, None, q
-        return None
+        if not usable:
+            return None
+        area, box = usable[-1]
+        self._tls.multiple_faces = len(usable) > 1 and usable[-2][0] >= area * 0.35
+        return box, None, float(np.sqrt(area) * (0.72 if deep else 0.75))
 
     def _detect_with_border_padding(
         self,
@@ -578,7 +547,7 @@ class FacePipeline:
             image_rgb, pad_y, pad_y, pad_x, pad_x, borderType=cv2.BORDER_REPLICATE
         )
         det = self.detect_primary_face(
-            padded, min_box_size=min_box_size, allow_hog_fallback=True, allow_deep_retry=True
+            padded, min_box_size=min_box_size, allow_hog_fallback=False, allow_deep_retry=True
         )
         if det is None:
             return None
@@ -613,11 +582,9 @@ class FacePipeline:
 
     @staticmethod
     def _align_roll_rgb(
-        image_rgb: np.ndarray, yunet_row: np.ndarray | None
-    ) -> tuple[np.ndarray, float] | None:
+        image_rgb: np.ndarray, face_box: tuple[int, int, int, int], yunet_row: np.ndarray
+    ) -> tuple[np.ndarray, tuple[int, int, int, int]] | None:
         """Levels noticeable head tilt (10°..45°) around eye midpoint so dlib sees an upright face."""
-        if yunet_row is None or len(yunet_row) < 14:
-            return None
         rx, ry = float(yunet_row[4]), float(yunet_row[5])
         lx, ly = float(yunet_row[6]), float(yunet_row[7])
         dx, dy = lx - rx, ly - ry
@@ -629,10 +596,31 @@ class FacePipeline:
         h, w = image_rgb.shape[:2]
         center = ((rx + lx) * 0.5, (ry + ly) * 0.5)
         mat = cv2.getRotationMatrix2D(center, angle, 1.0)
+        top, right, bottom, left = face_box
+        corners = np.asarray([(left, top), (right, top), (right, bottom), (left, bottom)])
+        points = corners @ mat[:, :2].T + mat[:, 2]
+        x0, y0 = np.maximum(0, np.floor(points.min(axis=0))).astype(int)
+        x1, y1 = np.minimum((w, h), np.ceil(points.max(axis=0))).astype(int)
+        if min(x1 - x0, y1 - y0) < 16:
+            return None
         aligned = cv2.warpAffine(
             image_rgb, mat, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE
         )
-        return np.ascontiguousarray(aligned, dtype=np.uint8), angle
+        return np.ascontiguousarray(aligned, dtype=np.uint8), (int(y0), int(x1), int(y1), int(x0))
+
+    @staticmethod
+    def _mirror_face(
+        width: int, face_box: tuple[int, int, int, int], yunet_row: np.ndarray | None
+    ) -> tuple[tuple[int, int, int, int], np.ndarray | None]:
+        top, right, bottom, left = face_box
+        mirrored = None
+        if yunet_row is not None:
+            mirrored = yunet_row.copy()
+            mirrored[0] = width - yunet_row[0] - yunet_row[2]
+            landmarks = yunet_row[4:14].reshape(5, 2)[[1, 0, 2, 4, 3]]
+            landmarks[:, 0] = width - 1 - landmarks[:, 0]
+            mirrored[4:14] = landmarks.ravel()
+        return (top, width - left, bottom, width - right), mirrored
 
     @staticmethod
     def _det_conf(det: tuple[tuple[int, int, int, int], np.ndarray | None, float] | None) -> float:
@@ -657,25 +645,30 @@ class FacePipeline:
     ) -> tuple[np.ndarray | None, np.ndarray | None]:
         dlib_vec = None
         if compute_dlib:
-            dlib_res = face_recognition.face_encodings(
-                image_rgb, [face_box], num_jitters=num_jitters
-            )
-            if dlib_res:
-                dl = np.asarray(dlib_res[0], dtype=np.float32)
-                dlib_vec = _l2_normalize(dl)
+            try:
+                dlib_res = face_recognition.face_encodings(
+                    image_rgb, [face_box], num_jitters=num_jitters
+                )
+                if dlib_res:
+                    dl = np.asarray(dlib_res[0], dtype=np.float32)
+                    if np.isfinite(dl).all() and np.any(dl):
+                        dlib_vec = _l2_normalize(dl)
+            except RuntimeError as exc:
+                logger.debug("dlib could not encode the selected face: %s", exc)
 
+        # An unaligned face rectangle is not a valid input to the SFace branch.
         sface_vec = None
-        if self.has_sface:
+        if self.has_sface and yunet_row is not None:
             bgr = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2BGR)
-            with self._sface_lock:
-                sface = self._get_sface()
-                if yunet_row is not None:
+            try:
+                with self._sface_lock:
+                    sface = self._get_sface()
                     aligned = sface.alignCrop(bgr, yunet_row)
-                else:
-                    top, right, bottom, left = face_box
-                    aligned = cv2.resize(bgr[top:bottom, left:right], (112, 112))
-                feat = sface.feature(aligned).flatten().astype(np.float32)
-            sface_vec = _l2_normalize(feat)
+                    feat = sface.feature(aligned).flatten().astype(np.float32)
+                if np.isfinite(feat).all() and np.any(feat):
+                    sface_vec = _l2_normalize(feat)
+            except cv2.error as exc:
+                logger.debug("SFace could not encode the selected face: %s", exc)
 
         return dlib_vec, sface_vec
 
@@ -689,7 +682,8 @@ class FacePipeline:
         if crop.size == 0:
             return None
         gray = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
-        if float(gray.mean()) >= 85.0 and float(gray.std()) >= 34.0:
+        low, high = np.percentile(gray, (10, 90))
+        if high >= 105 and (high - low >= 45 or high >= 170):
             return None
         lab = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2LAB)
         l_chan, a_chan, b_chan = cv2.split(lab)
@@ -808,12 +802,12 @@ class FacePipeline:
                 if rlit:
                     diag["lighting_boosted"] = True
 
-        # Rescue 3: deep retry on upright (relaxed YuNet 0.28 + HOG upsample=2)
+        # Try the inexpensive detector rescues before the CPU-heavy HOG fallback.
         if detected is None and try_rotations:
             detected = self.detect_primary_face(
                 working_rgb,
                 min_box_size=min_box_size,
-                allow_hog_fallback=allow_hog_fallback,
+                allow_hog_fallback=False,
                 allow_deep_retry=True,
             )
             diag["multiple_faces"] = self._tls.multiple_faces
@@ -829,6 +823,11 @@ class FacePipeline:
                 if enhance_lighting:
                     diag["lighting_boosted"] = True
 
+        if detected is None and try_rotations and allow_hog_fallback:
+            self._tls.multiple_faces = False
+            detected = self._detect_hog_face(working_rgb, 16, deep=True)
+            diag["multiple_faces"] = self._tls.multiple_faces
+
         if detected is None:
             self._tls.last_diag = diag
             return None
@@ -843,39 +842,26 @@ class FacePipeline:
         )
 
         # Roll alignment when head is noticeably tilted (helps dlib ResNet box alignment)
-        if try_rotations and yunet_row is not None:
-            rolled = self._align_roll_rgb(working_rgb, yunet_row)
+        if try_rotations and compute_dlib and yunet_row is not None:
+            rolled = self._align_roll_rgb(working_rgb, face_box, yunet_row)
             if rolled is not None:
-                roll_rgb, _angle = rolled
-                det_roll = self.detect_primary_face(
-                    roll_rgb, min_box_size=max(16, min_box_size), allow_hog_fallback=False
-                )
-                if det_roll is not None:
-                    r_box, r_row, _ = det_roll
-                    dl_r, sf_r = self._extract_single(
-                        roll_rgb, r_box, r_row, compute_dlib=compute_dlib, num_jitters=1
-                    )
-                    if dl_r is not None:
-                        dl_accum = dl_r if dl_accum is None else _l2_normalize(0.8 * dl_accum + 1.2 * dl_r)
-                    if sf_r is not None:
-                        sf_accum = sf_r if sf_accum is None else _l2_normalize(0.8 * sf_accum + 1.2 * sf_r)
+                roll_rgb, roll_box = rolled
+                dl_r, _ = self._extract_single(roll_rgb, roll_box, None)
+                if dl_r is not None:
+                    dl_accum = dl_r if dl_accum is None else _l2_normalize(0.8 * dl_accum + 1.2 * dl_r)
                     diag["roll_leveled"] = True
 
         if enhance_lighting and not diag["lighting_boosted"]:
             lit_rgb = self._enhance_low_light_rgb(working_rgb, face_box)
             if lit_rgb is not None:
-                diag["lighting_boosted"] = True
-                det_lit = self.detect_primary_face(
-                    lit_rgb, min_box_size=min_box_size, allow_hog_fallback=False
-                )
-                l_box, l_row = (det_lit[0], det_lit[1]) if det_lit else (face_box, yunet_row)
                 dl_lit, sf_lit = self._extract_single(
-                    lit_rgb, l_box, l_row, compute_dlib=compute_dlib, num_jitters=1
+                    lit_rgb, face_box, yunet_row, compute_dlib=compute_dlib
                 )
                 if dl_lit is not None:
                     dl_accum = dl_lit if dl_accum is None else _l2_normalize(dl_accum + 0.65 * dl_lit)
                 if sf_lit is not None:
                     sf_accum = sf_lit if sf_accum is None else _l2_normalize(sf_accum + 0.65 * sf_lit)
+                diag["lighting_boosted"] = dl_lit is not None or sf_lit is not None
 
         if dl_accum is None and sf_accum is None:
             self._tls.last_diag = diag
@@ -883,20 +869,15 @@ class FacePipeline:
 
         if use_flip_tta:
             flipped_rgb = np.ascontiguousarray(working_rgb[:, ::-1, :])
-            det_flip = self.detect_primary_face(
-                flipped_rgb, min_box_size=min_box_size, allow_hog_fallback=False
+            f_box, f_row = self._mirror_face(working_rgb.shape[1], face_box, yunet_row)
+            dl2, sf2 = self._extract_single(
+                flipped_rgb, f_box, f_row, compute_dlib=compute_dlib
             )
-            if det_flip is not None:
-                f_box, f_row, _ = det_flip
-                dl2, sf2 = self._extract_single(
-                    flipped_rgb, f_box, f_row, compute_dlib=compute_dlib, num_jitters=1
-                )
-                if dl2 is not None:
-                    dl_accum = dl2 if dl_accum is None else _l2_normalize(dl_accum + dl2)
-                if sf2 is not None:
-                    sf_accum = sf2 if sf_accum is None else _l2_normalize(sf_accum + sf2)
-                if dl2 is not None or sf2 is not None:
-                    diag["flip_tta"] = True
+            if dl2 is not None:
+                dl_accum = dl2 if dl_accum is None else _l2_normalize(dl_accum + dl2)
+            if sf2 is not None:
+                sf_accum = sf2 if sf_accum is None else _l2_normalize(sf_accum + sf2)
+            diag["flip_tta"] = dl2 is not None or sf2 is not None
 
         diag["single_branch"] = (dl_accum is None) != (sf_accum is None)
         self._tls.last_diag = diag
@@ -1018,6 +999,12 @@ class FaceIndex:
             if len(self.filenames) > 0
             else np.empty((0, 256 if engine_mode == "dual" else 128), dtype=np.float32)
         )
+        self._branch_norms = None
+        if engine_mode == "dual" and self.encodings.shape[1] == 256:
+            self._branch_norms = tuple(
+                np.maximum(np.linalg.norm(part, axis=1), 1e-9)
+                for part in (self.encodings[:, :128], self.encodings[:, 128:])
+            )
         self.genders: list[str] = (
             list(genders) if genders is not None else [""] * len(self.filenames)
         )
@@ -1366,20 +1353,25 @@ class FaceIndex:
         self,
         query_vec: np.ndarray,
         neutral: bool = False,
+        sface_weight: float | None = None,
     ) -> tuple[np.ndarray, bool]:
         """Computes normalized cosine similarities supporting both full 256-D and single-branch fallback."""
         q = _l2_normalize(np.asarray(query_vec, dtype=np.float32))
-        if self.engine_mode == "dual" and len(q) == 256 and self.encodings.shape[1] == 256:
+        if self._branch_norms is not None and len(q) == 256:
             dl_norm = float(np.linalg.norm(q[:128]))
             sf_norm = float(np.linalg.norm(q[128:]))
-            if sf_norm < 1e-6:
-                mat = self.encodings[:, :128]
-                sims = np.einsum("ij,j->i", mat, _l2_normalize(q[:128]))
-                return sims / np.maximum(np.linalg.norm(mat, axis=1), 1e-9), True
-            if dl_norm < 1e-6:
-                mat = self.encodings[:, 128:]
-                sims = np.einsum("ij,j->i", mat, _l2_normalize(q[128:]))
-                return sims / np.maximum(np.linalg.norm(mat, axis=1), 1e-9), True
+            if sf_norm < 1e-6 or (not neutral and sface_weight is not None):
+                dlib_sims = np.einsum("ij,j->i", self.encodings[:, :128], _l2_normalize(q[:128]))
+                dlib_sims /= self._branch_norms[0]
+                if sf_norm < 1e-6:
+                    return dlib_sims, True
+            if dl_norm < 1e-6 or (not neutral and sface_weight is not None):
+                sface_sims = np.einsum("ij,j->i", self.encodings[:, 128:], _l2_normalize(q[128:]))
+                sface_sims /= self._branch_norms[1]
+                if dl_norm < 1e-6:
+                    return sface_sims, True
+            if not neutral and sface_weight is not None:
+                return (1.0 - sface_weight) * dlib_sims + sface_weight * sface_sims, False
 
         if neutral and self._gender_unit is not None:
             q_neutral = _l2_normalize(q - float(np.dot(q, self._gender_unit)) * self._gender_unit)
@@ -1480,16 +1472,11 @@ class FaceIndex:
     def explain_match(
         self,
         filename: str,
-        match_score: float,
         match_percent: int,
         rank: int,
-        query_vec: np.ndarray,
-        cross_gender: bool = False,
-        all_sims: np.ndarray | None = None,
         user_profile: dict[str, tuple[float, ...]] | None = None,
         cand_profile: dict[str, tuple[float, ...]] | None = None,
         extract_diag: dict[str, object] | None = None,
-        gender_uncertain: bool = False,
     ) -> dict[str, object]:
         """
         Builds a warm, easy-to-read explanation focused on visible physical and
@@ -1501,24 +1488,6 @@ class FaceIndex:
             if idx is not None and idx < len(self.display_names) and self.display_names[idx]
             else "your matched celebrity"
         )
-
-        # Estimate facial silhouette vs inner feature alignment using everyday physical concepts
-        structural_pct: int | None = None
-        feature_pct: int | None = None
-        neutral_pct: int | None = None
-        q = _l2_normalize(np.asarray(query_vec, dtype=np.float32))
-        if idx is not None and self.engine_mode == "dual" and self.encodings.shape[1] == 256 and len(q) == 256:
-            db_vec = self.encodings[idx]
-            if float(np.linalg.norm(q[:128])) > 1e-6:
-                dl_sim = float(np.dot(_l2_normalize(q[:128]), _l2_normalize(db_vec[:128])))
-                structural_pct = cosine_to_percent(dl_sim, cross_gender=cross_gender)
-            if float(np.linalg.norm(q[128:])) > 1e-6:
-                sf_sim = float(np.dot(_l2_normalize(q[128:]), _l2_normalize(db_vec[128:])))
-                feature_pct = cosine_to_percent(sf_sim, cross_gender=cross_gender)
-            if self._gender_unit is not None:
-                qn = _l2_normalize(q - float(np.dot(q, self._gender_unit)) * self._gender_unit)
-                neutral_sim = float(np.dot(qn, self.neutral_encodings[idx]))
-                neutral_pct = cosine_to_percent(neutral_sim, cross_gender=True)
 
         user_traits = describe_landmark_summary(user_profile) if user_profile else {}
         region_results = compare_landmark_profiles(user_profile, cand_profile)
@@ -1539,38 +1508,6 @@ class FaceIndex:
                         "tone": tone,
                     }
                 )
-        else:
-            bone_cue = user_traits.get("jaw_shape") or "Matched cheekbone balance, face width, and jawline contour."
-            eye_cue = user_traits.get("eye_brow") or "Aligned eye openness, brow arch spacing, and upper-face framing."
-            mid_cue = user_traits.get("nose_mid") or user_traits.get("mouth_lower") or "Consistent nose bridge, lip shape, and smile symmetry."
-
-            if structural_pct is not None:
-                reasons.append(
-                    {
-                        "trait": "Face Shape & Bone Structure",
-                        "score_label": f"{structural_pct}%",
-                        "detail": bone_cue,
-                        "tone": "high" if structural_pct >= 84 else "mid",
-                    }
-                )
-            if feature_pct is not None:
-                reasons.append(
-                    {
-                        "trait": "Eyes, Brows & Expression",
-                        "score_label": f"{feature_pct}%",
-                        "detail": eye_cue,
-                        "tone": "high" if feature_pct >= 84 else "mid",
-                    }
-                )
-            reasons.append(
-                {
-                    "trait": "Nose, Lips & Mid-Face Balance",
-                    "score_label": f"{(neutral_pct if cross_gender and neutral_pct is not None else match_percent)}%",
-                    "detail": f"{mid_cue}{' Balanced across styles & expression.' if cross_gender else ''}".strip(),
-                    "tone": "high" if match_percent >= 82 else "mid",
-                }
-            )
-
         # Human-friendly summary & subtle difference description
         if region_results:
             strongest = region_results[0]
@@ -1583,33 +1520,25 @@ class FaceIndex:
             )
             if weakest["pct"] < strongest["pct"] - 4:
                 diff_note = (
-                    f"The main visual difference is in your {weakest['label']} ({weakest['pct']}%), "
-                    f"keeping overall resemblance at {match_percent}%."
+                    f"The widest measured difference is around the {weakest['label'].lower()} "
+                    f"({weakest['pct']}%)."
                 )
             else:
                 diff_note = (
-                    f"Eyes, cheekbones, nose, and jawline align evenly ({weakest['pct']}%–{strongest['pct']}%), "
-                    f"creating a balanced {match_percent}% lookalike match."
+                    f"The measured feature groups align at comparable levels "
+                    f"({weakest['pct']}%–{strongest['pct']}%)."
                 )
         else:
-            trait_hint = (
-                "Shared eye-line framing, nose bridge proportions, and cheekbone-to-jaw structure"
-                if not user_traits
-                else f"{user_traits.get('jaw_shape', 'Balanced facial contour')} {user_traits.get('eye_brow', '')}".strip()
+            summary = f"{display_name} ranks #{rank} for overall facial resemblance ({match_percent}%)."
+            diff_note = "A feature-by-feature comparison needs measurable landmarks in both portraits."
+            reasons.append(
+                {
+                    "trait": "Overall facial resemblance",
+                    "score_label": f"{match_percent}%",
+                    "detail": "This estimate compares the face as a whole.",
+                    "tone": "high" if match_percent >= 84 else "mid",
+                }
             )
-            summary = (
-                f"{display_name} ranks #{rank} for your facial likeness ({match_percent}%). "
-                f"{trait_hint}"
-            )
-            if structural_pct is not None and feature_pct is not None and abs(structural_pct - feature_pct) >= 6:
-                diff_note = (
-                    "Your bone structure and subtle eye-mouth expressions align at slightly different levels; "
-                    "smiling or turning slightly can shift visual emphasis."
-                )
-            else:
-                diff_note = (
-                    "Facial spacing, cheek contour, and lighting create this visual likeness—a different angle or expression may highlight another lookalike."
-                )
 
         diag = extract_diag or {}
         adaptations: list[str] = []
@@ -1621,13 +1550,10 @@ class FaceIndex:
             adaptations.append("tight-crop border padding")
         if diag.get("roll_leveled"):
             adaptations.append("head-tilt leveling")
-        if gender_uncertain:
-            adaptations.append("broadened appearance search for cross-gender styling")
-
         photo_note = (
             "Framing adjustments applied for clarity: " + ", ".join(adaptations) + "."
             if adaptations
-            else "Compared cleanly in your portrait's natural lighting and head angle."
+            else "Compared using the portrait's original framing and lighting."
         )
 
         return {
