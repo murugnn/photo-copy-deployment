@@ -1,256 +1,613 @@
+"""Flask web server for PhotoCOPY Dual-Engine doppelgänger matching."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import logging
 import os
+import threading
+import time
+import urllib.error
+import urllib.request
+from collections import OrderedDict
+from typing import Any
+
 import cv2
-import face_recognition
 import numpy as np
 from dotenv import load_dotenv
-from flask import Flask, jsonify, render_template, request, session, url_for
-from groq import Groq
-from werkzeug.utils import secure_filename
+from flask import Flask, Request, Response, abort, current_app, jsonify, render_template, request, send_from_directory, url_for
+from PIL import Image, UnidentifiedImageError
+from werkzeug.middleware.proxy_fix import ProxyFix
+
+from face_utils import (
+    DB_FOLDER,
+    DB_STATIC_PATH,
+    ENCODINGS_FILE,
+    GENDERS_FILE,
+    HNSW_FILE,
+    INDEX_FILE,
+    FaceIndex,
+    FacePipeline,
+    GenderClassifier,
+    cosine_to_percent,
+    crop_portrait,
+    detect_gender,
+    extract_landmark_profile,
+    legacy_distance_to_percent,
+    load_gender_net,
+    load_image_rgb,
+    load_bundled_portraits,
+    PORTRAIT_FOLDER,
+)
+
 load_dotenv()
-app = Flask(__name__)
-app.secret_key = "super_secret_key_123"
+# Gunicorn parallelizes requests. Keep each OpenCV inference within its CPU budget.
+cv2.setNumThreads(max(1, int(os.environ.get("OPENCV_THREADS", "1"))))
 
-UPLOAD_FOLDER = 'uploads'
-DB_FOLDER = os.path.join('static', 'generic_face_database')
-DB_STATIC_PATH = 'generic_face_database'
-ENCODINGS_FILE = "face_encodings.npy"
+logging.basicConfig(
+    level=os.environ.get("LOG_LEVEL", "INFO").upper(),
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger("photocopy")
 
-app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
-os.makedirs(UPLOAD_FOLDER, exist_ok=True)
-
-GENDER_MODEL_PATH = os.path.join('models', 'gender_deploy.prototxt')
-GENDER_WEIGHTS_PATH = os.path.join('models', 'gender_net.caffemodel')
-GENDER_LIST = ['Male', 'Female']
-
-gender_net = None
-try:
-    gender_net = cv2.dnn.readNet(GENDER_WEIGHTS_PATH, GENDER_MODEL_PATH)
-    print("Gender detection Caffe model loaded successfully.")
-except Exception as e:
-    print(f" WARNING: Could not load Caffe model. Gender detection will be disabled. Error: {e}")
-
-groq_client = None
-try:
-    groq_client = Groq(api_key=os.environ.get("GROQ_API_KEY"))
-    if os.environ.get("GROQ_API_KEY"):
-        print("Groq AI client loaded successfully.")
-    else:
-        print(" WARNING: Groq API key not found in .env file. AI features will be disabled.")
-except Exception as e:
-    print(f"WARNING: Could not initialize Groq client. AI features disabled. Error: {e}")
+THUMB_CACHE_MAX_ITEMS = 512
+THUMB_SIZE_THRESHOLD_BYTES = 220 * 1024
+THUMB_MAX_DIM = 560
 
 
+class _BoundedLRUCache:
+    """Thread-safe bounded in-memory LRU cache."""
 
-def get_ai_analysis(user_gender):
-    """Generates a fun, AI-powered message using the Groq API."""
-    if not groq_client:
-        return "Your secret twin unlocked a new timeline!"
-    if user_gender == "Unknown":
-        user_gender = "user"
+    def __init__(self, max_items: int = THUMB_CACHE_MAX_ITEMS) -> None:
+        self.max_items = max_items
+        self._items: OrderedDict[str, Any] = OrderedDict()
+        self._lock = threading.Lock()
 
-    try:
-        chat_completion = groq_client.chat.completions.create(
-            messages=[
-                {
-                    "role": "system",
-                    "content": f"You are a playful, upbeat AI face analyst. A {user_gender} just found their doppelgänger—give a fun, positive, 1-sentence reaction with less than 12 words and no numbers."
-                },
-                {"role": "user", "content": "I found my match! React."}
-            ],
-            model="llama-3.1-8b-instant",
-            temperature=0.7,
-            max_tokens=100
+    def get(self, key: str) -> Any:
+        with self._lock:
+            val = self._items.get(key)
+            if val is not None:
+                self._items.move_to_end(key)
+            return val
+
+    def put(self, key: str, value: Any) -> None:
+        with self._lock:
+            self._items[key] = value
+            self._items.move_to_end(key)
+            while len(self._items) > self.max_items:
+                self._items.popitem(last=False)
+
+
+class _ThumbnailCache(_BoundedLRUCache):
+    """Backwards-compatible thumbnail cache storing `(jpeg_bytes, etag)`."""
+
+    def put(self, key: str, data: bytes, etag: str) -> None:  # type: ignore[override]
+        super().put(key, (data, etag))
+
+
+class UploadRequest(Request):
+    """Use the bounded request body without spooling portraits to disk."""
+
+    def _get_file_stream(self, total_content_length, content_type, filename=None, content_length=None):
+        return io.BytesIO()
+
+
+def _smart_crop_to_jpeg(
+    source, pipeline_obj: FacePipeline, cache_size: int = THUMB_MAX_DIM
+) -> tuple[bytes, str]:
+    """Decode at bounded resolution, then frame the face in a 4:5 portrait."""
+    rgb = load_image_rgb(source, max_dimension=800)
+    det = pipeline_obj.detect_primary_face(rgb, allow_hog_fallback=False)
+    portrait = crop_portrait(Image.fromarray(rgb), det[0] if det else None)
+    portrait.thumbnail((cache_size, cache_size), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    portrait.save(buf, format="JPEG", quality=86, optimize=True)
+    data = buf.getvalue()
+    return data, hashlib.md5(data).hexdigest()
+
+
+def _fetch_remote_bytes(target_url: str, timeout: float = 5.0, retries: int = 1) -> bytes:
+    """Downloads remote portrait bytes with PhotoCOPY's polite User-Agent."""
+    for attempt in range(retries + 1):
+        req = urllib.request.Request(
+            target_url,
+            headers={"User-Agent": "PhotoCOPY/2.0 (https://github.com/murugnn/photo-copy-deployment)"},
         )
-        return chat_completion.choices[0].message.content.strip()
-    except Exception:
-        return "Even the AI is shocked by how good this match is!"
-
-def get_gender(image_data_rgb, face_location):
-    """
-    Detects the gender from a face in an image.
-    Accepts image data (as RGB) instead of a path to fix EXIF bug.
-    """
-    global gender_net
-    if not gender_net:
-        return "Unknown"
-        
-    try:
-        image_bgr = cv2.cvtColor(image_data_rgb, cv2.COLOR_RGB2BGR)
-        
-        (top, right, bottom, left) = face_location
-        face = image_bgr[top:bottom, left:right]
-
-        if face.shape[0] == 0 or face.shape[1] == 0:
-            print(" ERROR INSIDE get_gender: Invalid face crop (0 size)")
-            return "Unknown"
-            
-        blob = cv2.dnn.blobFromImage(face, 1.0, (227, 227), 
-                                     (78.4263377603, 87.7689143744, 114.895847746), 
-                                     swapRB=False)
-        gender_net.setInput(blob)
-        preds = gender_net.forward()
-        return GENDER_LIST[preds[0].argmax()]
-            
-    except Exception as e:
-        print(f"ERROR inside get_gender (Caffe): {e}")
-        return "Unknown"
-
-def normal_match(distances, known_filenames):
-    """Finds the best match (closest distance). No gender cache."""
-    candidate_scores = []
-    for i, dist in enumerate(distances):
-        candidate_scores.append((dist, known_filenames[i]))
-
-    return min(candidate_scores, key=lambda x: x[0])
-
-def cross_gender_match(user_gender, distances, known_filenames):
-    """
-    Finds the best cross-gender match by sorting ALL candidates by
-    distance first, then LIVE-detecting the gender of each one
-    until an opposite match is found.
-    """
-    if user_gender == "Unknown":
-        return None
-
-    print("LOGIC: Starting slow cross-gender match (no cache)...")
-    want_gender = "Female" if user_gender == "Male" else "Male"
-
-    all_candidates = []
-    for i, dist in enumerate(distances):
-        all_candidates.append((dist, known_filenames[i]))
-    
-    all_candidates.sort(key=lambda x: x[0]) 
-
-    for dist, filename in all_candidates:
         try:
-            db_image_path = os.path.join(DB_FOLDER, filename)
-            
-            image_rgb = face_recognition.load_image_file(db_image_path)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read(8 * 1024 * 1024)
+        except urllib.error.HTTPError as exc:
+            if exc.code in (429, 502, 503, 504) and attempt < retries:
+                time.sleep(0.4)
+                continue
+            raise
+    return b""
 
-            faces = face_recognition.face_locations(image_rgb)
-            if not faces:
-                continue 
 
-            db_face_location = faces[0]
-            
-            db_gender = get_gender(image_rgb, db_face_location)
+def _portrait_version(source_url: str) -> str:
+    return hashlib.sha256(source_url.encode("utf-8")).hexdigest()[:16]
 
-            if db_gender == want_gender:
-                print(f"LOGIC: Found match: {filename} (Gender: {db_gender})")
-                return (dist, filename)
-        
-        except Exception as e:
-            print(f"Error checking gender for {filename}: {e}")
-            continue 
 
-    print("LOGIC: No opposite gender matches found after checking.")
-    return None
-
-def find_best_match(user_image_path):
+def find_best_matches(
+    image_source,
+    face_index: FaceIndex | None,
+    pipeline: FacePipeline,
+    gender_net,
+    net_lock: threading.Lock,
+    db_folder: str,
+    secret_mode: bool = False,
+    top_k: int = 3,
+    use_flip_tta: bool = True,
+    context_out: dict[str, Any] | None = None,
+) -> tuple[list[tuple[float, str]], str | None, str | None, int]:
     """
-    Main orchestrator to load data and find the best doppelgänger.
+    Decodes uploaded image in memory, runs Dual-Engine extraction with Flip-TTA +
+    lighting/padding/rotation/tilt recovery, classifies gender via ONNX + Embedding consensus,
+    and returns `(matches_list, user_gender, error_message, http_status)`.
     """
-    
-    print("\n--- NEW MATCH REQUEST ---")
-    print(f"Checking session flag. 'secret_mode' is: {session.get('secret_mode')}")
-
-    if not os.path.exists(ENCODINGS_FILE):
-        return None, None, None, "Database files are missing. Please run the encoding script."
-
-    encodings_data = np.load(ENCODINGS_FILE, allow_pickle=True).item()
-    known_filenames = list(encodings_data.keys())
-    known_encodings = list(encodings_data.values())
+    if face_index is None or len(face_index) == 0:
+        return (
+            [],
+            None,
+            "Face database is not indexed yet. Please run create_db.py first.",
+            503,
+        )
 
     try:
-        image_rgb = face_recognition.load_image_file(user_image_path)
-    except Exception as e:
-        print(f"Failed to load user image: {e}")
-        return None, None, None, "Could not read the uploaded image."
-   
+        image_rgb = load_image_rgb(image_source, max_dimension=800)
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
+        logger.info("Invalid image upload: %s", exc)
+        return (
+            [],
+            None,
+            "Could not read that image. Please upload a valid JPG, PNG, or WebP photo.",
+            400,
+        )
 
-    faces = face_recognition.face_locations(image_rgb)
-    if not faces:
-        return None, None, None, "No face was detected in the uploaded image."
+    extracted = pipeline.extract_features(
+        image_rgb,
+        use_flip_tta=use_flip_tta,
+        try_rotations=True,
+        num_jitters=1,
+        enhance_lighting=True,
+    )
+    if extracted is None:
+        return (
+            [],
+            None,
+            "No face found. Try a well-lit, front-facing photo of one person.",
+            200,
+        )
 
-    user_face_location = faces[0]
-    user_encoding = face_recognition.face_encodings(image_rgb, [user_face_location])[0]
-    
-    user_gender = get_gender(image_rgb, user_face_location) 
- 
-    
-    print(f"DEBUG: Detected user gender as: {user_gender}")
-    
-    distances = face_recognition.face_distance(known_encodings, user_encoding)
+    dlib_vec, sface_vec, primary_box, _quality, yunet_row, oriented_rgb = extracted
+    query_vec = face_index.encode_query(dlib_vec, sface_vec)
+    if query_vec is None:
+        return (
+            [],
+            None,
+            "Could not extract enough facial detail from that photo.",
+            200,
+        )
 
-    if session.get("secret_mode", False):
-        print("LOGIC: 'secret_mode' is TRUE. Attempting cross-gender match.")
-        if user_gender == "Unknown":
-            print("LOGIC: User gender is 'Unknown'. Cannot perform cross-match.")
-            return None, None, None, "Could not determine your gender to find an opposite match."
-        
-        result = cross_gender_match(user_gender, distances, known_filenames) 
-        
-        if result:
-            print("LOGIC: Cross-gender match found.")
-            dist, filename = result
-            return filename, user_gender, dist, None
+    p_final: float | None = None
+    if isinstance(gender_net, GenderClassifier):
+        user_gender, p_final = gender_net.classify_with_embedding(
+            oriented_rgb,
+            primary_box,
+            yunet_row=yunet_row,
+            query_vec=query_vec,
+            gender_weights=face_index.gender_weights,
+            gender_bias=face_index.gender_bias,
+            flip_tta=True,
+        )
+    else:
+        user_gender = detect_gender(
+            gender_net,
+            oriented_rgb,
+            primary_box,
+            net_lock=net_lock,
+            yunet_row=yunet_row,
+        )
+
+    gender_uncertain = False
+    extract_diag = {}
+    if hasattr(pipeline, "get_last_diagnostics"):
+        raw_diag = pipeline.get_last_diagnostics()
+        if isinstance(raw_diag, dict):
+            extract_diag = raw_diag
+
+    if context_out is not None:
+        context_out.update(
+            {
+                "query_vec": query_vec,
+                "oriented_rgb": oriented_rgb,
+                "primary_box": primary_box,
+                "extract_diag": extract_diag,
+            }
+        )
+
+    cross_gender_applied = False
+    if secret_mode:
+        target_user_gender = user_gender
+        if target_user_gender not in ("Male", "Female") and p_final is not None:
+            target_user_gender = "Male" if p_final >= 0.50 else "Female"
+            gender_uncertain = True
+
+        if target_user_gender in ("Male", "Female"):
+            similarities, _ = face_index._query_similarities(query_vec, neutral=True)
+            matches = face_index.cross_gender_matches(
+                query_vec=query_vec,
+                user_gender=target_user_gender,
+                db_folder=db_folder,
+                gender_net=gender_net,
+                pipeline=pipeline,
+                net_lock=net_lock,
+                top_k=top_k,
+                diversity_threshold=0.72,
+                similarities=similarities,
+            )
+            cross_gender_applied = bool(matches)
+
+    if not cross_gender_applied:
+        similarities, _ = face_index._query_similarities(query_vec)
+        matches = face_index.best_matches(
+            query_vec,
+            top_k=top_k,
+            diversity_threshold=0.72,
+            user_gender=user_gender if not secret_mode else None,
+            similarities=similarities,
+        )
+
+    if context_out is not None:
+        context_out.update(
+            all_sims=similarities,
+            cross_gender_applied=cross_gender_applied,
+            gender_uncertain=gender_uncertain,
+        )
+    if not matches:
+        return [], user_gender, "No matches are available right now.", 200
+    return matches, user_gender, None, 200
+
+
+def create_app(test_config: dict[str, Any] | None = None) -> Flask:
+    """Application factory configuring Flask, preloaded Dual-Engine index, and routes."""
+    app = Flask(__name__)
+    app.request_class = UploadRequest
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+
+    max_bytes = int(os.environ.get("MAX_UPLOAD_BYTES", str(16 * 1024 * 1024)))
+    app.config.from_mapping(
+        SECRET_KEY=os.environ.get("FLASK_SECRET_KEY") or os.urandom(32),
+        MAX_CONTENT_LENGTH=max_bytes,
+        MAX_FORM_PARTS=8,
+        DB_FOLDER=DB_FOLDER,
+        DB_STATIC_PATH=DB_STATIC_PATH,
+        INDEX_FILE=INDEX_FILE,
+        HNSW_FILE=HNSW_FILE,
+        ENCODINGS_FILE=ENCODINGS_FILE,
+        GENDERS_FILE=GENDERS_FILE,
+        REMOTE_ONLY_DB=os.environ.get("REMOTE_ONLY_DB", "true").lower() == "true",
+        USE_FLIP_TTA=os.environ.get("USE_FLIP_TTA", "true").lower() == "true",
+    )
+    if test_config:
+        app.config.update(test_config)
+
+    if "FACE_INDEX" in app.config:
+        face_index = app.config["FACE_INDEX"]
+    else:
+        face_index = FaceIndex.load(
+            index_path=app.config["INDEX_FILE"],
+            encodings_path=app.config["ENCODINGS_FILE"],
+            genders_path=app.config["GENDERS_FILE"],
+            hnsw_path=app.config["HNSW_FILE"],
+            db_folder=None if app.config["REMOTE_ONLY_DB"] else app.config["DB_FOLDER"],
+            remote_only=bool(app.config["REMOTE_ONLY_DB"]),
+        )
+
+    pipeline = (
+        app.config["FACE_PIPELINE"]
+        if "FACE_PIPELINE" in app.config
+        else FacePipeline()
+    )
+    gender_net = (
+        app.config["GENDER_NET"]
+        if "GENDER_NET" in app.config
+        else load_gender_net()
+    )
+
+    app.extensions["face_index"] = face_index
+    app.extensions["face_pipeline"] = pipeline
+    app.extensions["gender_net"] = gender_net
+    app.extensions["gender_lock"] = threading.Lock()
+    app.extensions["thumb_cache"] = _ThumbnailCache()
+    app.extensions["bundled_portraits"] = load_bundled_portraits()
+
+    @app.errorhandler(413)
+    def payload_too_large(_err):
+        limit_mb = app.config["MAX_CONTENT_LENGTH"] // (1024 * 1024)
+        return (
+            jsonify(
+                {
+                    "success": False,
+                    "error": f"Uploaded image exceeds the {limit_mb}MB server limit.",
+                }
+            ),
+            413,
+        )
+
+    @app.route("/")
+    def home():
+        idx: FaceIndex | None = current_app.extensions.get("face_index")
+        faces_count = len(idx) if idx is not None else 0
+        return render_template(
+            "index.html",
+            faces_count=faces_count,
+            people_count=idx.named_person_count if idx is not None else 0,
+            upload_limit=current_app.config["MAX_CONTENT_LENGTH"],
+        )
+
+    @app.route("/health")
+    def health():
+        idx: FaceIndex | None = current_app.extensions.get("face_index")
+        pipeline_obj: FacePipeline = current_app.extensions["face_pipeline"]
+        gender_obj = current_app.extensions.get("gender_net")
+        ready = idx is not None and len(idx) > 0
+        faces_indexed = len(idx) if idx is not None else 0
+        remote_entries = idx.remote_count if idx is not None else 0
+        payload = {
+            "status": "ok" if ready else "degraded",
+            "faces_indexed": faces_indexed,
+            "named_people": idx.named_person_count if idx is not None else 0,
+            "remote_entries": remote_entries,
+            "local_entries": faces_indexed - remote_entries,
+            "remote_only": bool(current_app.config.get("REMOTE_ONLY_DB", True)),
+            "genders_cached": idx.cached_gender_count if idx is not None else 0,
+            "engine_mode": idx.engine_mode if idx is not None else None,
+            "ann_enabled": idx.ann_enabled if idx is not None else False,
+            "yunet_loaded": pipeline_obj.has_yunet,
+            "sface_loaded": pipeline_obj.has_sface,
+            "gender_model": (
+                "insightface_onnx"
+                if isinstance(gender_obj, GenderClassifier) and gender_obj.has_onnx
+                else ("caffe" if gender_obj is not None else None)
+            ),
+            "gender_model_loaded": gender_obj is not None,
+        }
+        return jsonify(payload), 200 if ready else 503
+
+    @app.route("/face/<path:filename>")
+    def serve_face(filename: str):
+        idx: FaceIndex | None = current_app.extensions.get("face_index")
+        if idx is None or filename not in idx.filename_set:
+            abort(404)
+
+        db_folder = os.path.abspath(current_app.config["DB_FOLDER"])
+        full_path = os.path.join(db_folder, filename)
+        if not os.path.isfile(full_path):
+            abort(404)
+
+        is_wide = False
+        file_size = os.path.getsize(full_path)
+        try:
+            with Image.open(full_path) as probe:
+                pw, ph = probe.size
+                is_wide = pw > ph * 1.25
+        except Exception:
+            pass
+
+        if not is_wide and file_size <= THUMB_SIZE_THRESHOLD_BYTES and not filename.lower().endswith(".gif"):
+            resp = send_from_directory(db_folder, filename)
+            resp.headers["Cache-Control"] = "public, max-age=604800"
+            return resp
+
+        cache: _ThumbnailCache = current_app.extensions["thumb_cache"]
+        cached = cache.get(filename)
+        if cached is None:
+            try:
+                data, etag = _smart_crop_to_jpeg(full_path, current_app.extensions["face_pipeline"])
+                cache.put(filename, data, etag)
+            except Exception:
+                resp = send_from_directory(db_folder, filename)
+                resp.headers["Cache-Control"] = "public, max-age=604800"
+                return resp
         else:
-            print("LOGIC: Cross-gender match FAILED. No matches found.")
-            return None, None, None, "No cross-gender matches were found in the database."
+            data, etag = cached
 
-    else:
-        print("LOGIC: 'secret_mode' is FALSE or None. Running normal match.")
-        dist, filename = normal_match(distances, known_filenames)
-        return filename, user_gender, dist, None
+        return _thumbnail_response(data, etag)
+
+    @app.route("/face-remote/<int:entry_idx>")
+    def serve_remote_face(entry_idx: int):
+        """CORS-safe proxy strictly allowlisted to remote URLs indexed in FaceIndex."""
+        idx: FaceIndex | None = current_app.extensions.get("face_index")
+        if idx is None or entry_idx < 0 or entry_idx >= len(idx):
+            abort(404)
+        target_url = idx.filenames[entry_idx]
+        if not target_url.startswith(("http://", "https://")):
+            abort(404)
+        version = request.args.get("v")
+        if version is not None and version != _portrait_version(target_url):
+            abort(404)
+        max_age = 604800 if version else 0
+
+        bundled = current_app.extensions["bundled_portraits"].get(target_url)
+        if bundled is not None:
+            return send_from_directory(PORTRAIT_FOLDER, bundled["file"], max_age=max_age)
+
+        cache: _ThumbnailCache = current_app.extensions["thumb_cache"]
+        cached = cache.get(target_url)
+        if cached is not None:
+            return _thumbnail_response(*cached, max_age=max_age)
+
+        try:
+            raw_bytes = _fetch_remote_bytes(target_url, timeout=4.0, retries=0)
+            data, etag = _smart_crop_to_jpeg(io.BytesIO(raw_bytes), current_app.extensions["face_pipeline"])
+        except (OSError, ValueError, Image.DecompressionBombError) as exc:
+            logger.info("Remote portrait unavailable for index %d: %s", entry_idx, exc)
+            abort(502)
+        cache.put(target_url, data, etag)
+        return _thumbnail_response(data, etag, max_age=max_age)
+
+    def _thumbnail_response(data: bytes, etag: str, max_age: int = 604800) -> Response:
+        response = Response(data, mimetype="image/jpeg")
+        response.set_etag(etag)
+        response.cache_control.public = True
+        response.cache_control.max_age = max_age
+        return response.make_conditional(request)
+
+    @app.route("/find-match", methods=["POST"])
+    def find_match_endpoint():
+        file = request.files.get("file")
+        if not file or not file.filename:
+            return jsonify({"success": False, "error": "Choose a photo to start matching."}), 400
+
+        t0 = time.perf_counter()
+        is_cross_gender = (
+            request.form.get("cross_gender", "").lower() == "true"
+            or request.form.get("secret_mode", "").lower() == "true"
+        )
+        idx: FaceIndex | None = current_app.extensions.get("face_index")
+        pipeline_obj: FacePipeline = current_app.extensions["face_pipeline"]
+        net = current_app.extensions.get("gender_net")
+        net_lock: threading.Lock = current_app.extensions["gender_lock"]
+        match_ctx: dict[str, Any] = {}
+
+        matches, user_gender, error, status_code = find_best_matches(
+            image_source=file.stream,
+            face_index=idx,
+            pipeline=pipeline_obj,
+            gender_net=net,
+            net_lock=net_lock,
+            db_folder=current_app.config["DB_FOLDER"],
+            secret_mode=is_cross_gender,
+            top_k=3,
+            use_flip_tta=bool(current_app.config.get("USE_FLIP_TTA", True)),
+            context_out=match_ctx,
+        )
+
+        if error:
+            return jsonify({"success": False, "error": error}), status_code
+
+        query_vec = match_ctx.get("query_vec")
+        oriented_rgb = match_ctx.get("oriented_rgb")
+        primary_box = match_ctx.get("primary_box")
+        extract_diag = match_ctx.get("extract_diag") or {}
+        gender_uncertain = bool(match_ctx.get("gender_uncertain", False))
+
+        all_sims = match_ctx.get("all_sims")
+        cross_gender_applied = bool(match_ctx.get("cross_gender_applied", False))
+        bundled_portraits = current_app.extensions["bundled_portraits"]
+        user_profile = None
+        preview = None
+        if oriented_rgb is not None and primary_box is not None:
+            portrait = crop_portrait(Image.fromarray(oriented_rgb), primary_box)
+            portrait.thumbnail((400, 500), Image.Resampling.LANCZOS)
+            preview_buffer = io.BytesIO()
+            portrait.save(preview_buffer, format="JPEG", quality=84)
+            preview = base64.b64encode(preview_buffer.getvalue()).decode("ascii")
+            if any(bundled_portraits.get(fname, {}).get("landmarks") for _, fname in matches):
+                user_profile = extract_landmark_profile(oriented_rgb, primary_box)
+
+        use_legacy_pct = idx is not None and idx.engine_mode == "dlib_legacy"
+        top_matches = []
+        for rank_idx, (score_val, fname) in enumerate(matches, start=1):
+            pct = (
+                legacy_distance_to_percent(score_val)
+                if use_legacy_pct
+                else cosine_to_percent(score_val, cross_gender=cross_gender_applied)
+            )
+            entry_idx, display_name, source_name = idx.get_metadata(fname)
+            original_url = None
+            source_url = None
+            bundled = bundled_portraits.get(fname)
+            if fname.startswith(("http://", "https://")):
+                original_url = fname
+                source_url = bundled["source_page"] if bundled else fname
+                share_url = url_for("serve_remote_face", entry_idx=entry_idx, v=_portrait_version(fname))
+                img_url = share_url if bundled or "wikimedia.org" in fname else fname
+            else:
+                img_url = url_for("serve_face", filename=fname)
+                share_url = img_url
+
+            explanation = (
+                idx.explain_match(
+                    filename=fname,
+                    match_score=score_val,
+                    match_percent=pct,
+                    rank=rank_idx,
+                    query_vec=query_vec,
+                    cross_gender=cross_gender_applied,
+                    all_sims=all_sims,
+                    user_profile=user_profile,
+                    cand_profile=bundled.get("landmarks") if bundled else None,
+                    extract_diag=extract_diag,
+                    gender_uncertain=gender_uncertain,
+                )
+                if idx is not None and query_vec is not None
+                else {
+                    "reason_summary": f"Closest lookalike match ({pct}%).",
+                    "match_reasons": [],
+                    "difference_note": "",
+                    "photo_note": "",
+                }
+            )
+
+            top_matches.append(
+                {
+                    "matched_image_url": img_url,
+                    "share_image_url": share_url,
+                    "original_image_url": original_url,
+                    "source_url": source_url,
+                    "display_name": display_name,
+                    "source": source_name,
+                    "match_score": round(float(score_val), 6),
+                    "match_percent": pct,
+                    "reason_summary": explanation["reason_summary"],
+                    "match_reasons": explanation["match_reasons"],
+                    "difference_note": explanation["difference_note"],
+                    "photo_note": explanation["photo_note"],
+                }
+            )
+
+        best = top_matches[0]
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+
+        response = jsonify(
+            {
+                "success": True,
+                "matched_image_url": best["matched_image_url"],
+                "share_image_url": best["share_image_url"],
+                "original_image_url": best["original_image_url"],
+                "source_url": best["source_url"],
+                "preview_jpeg_base64": preview,
+                "multiple_faces": bool(extract_diag.get("multiple_faces")),
+                "matched_name": best["display_name"],
+                "matched_source": best["source"],
+                "match_score": best["match_score"],
+                "match_percent": best["match_percent"],
+                "reason_summary": best["reason_summary"],
+                "match_reasons": best["match_reasons"],
+                "difference_note": best["difference_note"],
+                "photo_note": best["photo_note"],
+                "top_matches": top_matches,
+                "user_gender": user_gender,
+                "cross_gender": is_cross_gender,
+                "cross_gender_applied": cross_gender_applied,
+                "secret_mode": is_cross_gender,
+                "engine_mode": idx.engine_mode if idx is not None else "dual",
+                "latency_ms": latency_ms,
+            }
+        )
+        response.cache_control.no_store = True
+        return response
+
+    return app
 
 
-
-@app.route('/')
-def home():
-    """Renders the main homepage and clears any previous session modes."""
-    session.pop("secret_mode", None) 
-    return render_template("index.html")
-
-@app.route('/find-match', methods=['POST'])
-def find_match_endpoint():
-    """Handles the file upload and returns the match result as JSON."""
-    if "file" not in request.files:
-        return jsonify({"success": False, "error": "No file part"}), 400
-
-    file = request.files['file']
-    if file.filename == "":
-        return jsonify({"success": False, "error": "No file selected"}), 400
-
-    filename = secure_filename(file.filename)
-    path = os.path.join(UPLOAD_FOLDER, filename)
-    file.save(path)
-
-    is_secret = request.form.get('secret_mode') == 'true'
-
-    if is_secret:
-        session["secret_mode"] = True
-        print(" SERVER: Secret mode TRUE. Session flag set.")
-    else:
-        session.pop("secret_mode", None)
-        print(" SERVER: Secret mode FALSE. Session flag cleared.")
-
-    matched_filename, gender, distance, error = find_best_match(path)
-
-    os.remove(path) 
-
-    if error:
-        return jsonify({"success": False, "error": error}), 200
-
-    img_url = url_for('static', filename=f"{DB_STATIC_PATH}/{matched_filename}", _external=True)
-    roast = get_ai_analysis(gender)
-
-    return jsonify({
-        "success": True,
-        "matched_image_url": img_url,
-        "match_score": distance,
-        "roast_message": roast
-    })
-
+app = create_app()
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    debug_enabled = os.environ.get("FLASK_DEBUG", "false").lower() == "true"
+    port = int(os.environ.get("PORT", "5000"))
+    app.run(debug=debug_enabled, host="0.0.0.0", port=port)

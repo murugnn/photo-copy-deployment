@@ -1,18 +1,47 @@
-# Git and IDE files
+# Git, docs, and local design artifacts
 .git
 .gitignore
+.env
+.env.*
 .idea/
 .vscode/
+.impeccable/
+README.md
+PRODUCT.md
+DESIGN.md
+assets/
 
-# Python virtual environment and cache
+# Python virtual environments, caches, and tests
 venv/
+.venv/
 deploy/
 __pycache__/
 *.pyc
+*.pyo
+.pytest_cache/
+tests/
+pyproject.toml
 
-# Temporary user uploads
+# Offline indexing/scraping scripts, dev files & local fallback folders
+db.py
+create_db.py
+fetch_faces.py
+requirements-dev.txt
+remote_candidates.json
+remote_faces.json
+static/generic_face_database/
+face_encodings.npy
+face_genders.npy
+face_hnsw.bin
+
+# Unused legacy assets/models excluded from runtime image
+models/gender_mini_XCEPTION.21-0.95.hdf5
+models/gender_net.caffemodel
+models/gender_deploy.prototxt
+static/background.mp4
+static/video.mp4
+
+# Temporary files and Docker metadata
 uploads/
-
-# Docker files themselves
 Dockerfile
 .dockerignore

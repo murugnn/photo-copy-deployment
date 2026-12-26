@@ -1,285 +1,329 @@
+{% macro icon(name, size=20) -%}
+<svg width="{{ size }}" height="{{ size }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    {% if name == 'copy' %}<rect x="3" y="3" width="12" height="12" rx="1"/><path d="M8 15v4a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2h-4M6.5 9h5M9 6.5v5"/>
+    {% elif name == 'arrow' %}<path d="M4 12h15m-6-6 6 6-6 6"/>
+    {% elif name == 'back' %}<path d="M20 12H5m6 6-6-6 6-6"/>
+    {% elif name == 'out' %}<path d="M6 18 18 6M8 6h10v10"/>
+    {% elif name == 'camera' %}<path d="M8 6.5 9.5 4h5L16 6.5h3a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8.5a2 2 0 0 1 2-2z"/><circle cx="12" cy="13" r="3.25"/>
+    {% elif name == 'close' %}<path d="m6 6 12 12M18 6 6 18"/>
+    {% elif name == 'info' %}<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>
+    {% endif %}
+</svg>
+{%- endmacro %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>PhotoCOPY - The Doppelgänger Finder</title>
-
-    <meta name="google-site-verification" content="KmFigbxM-B3eTGU3j9KJg76zqoPZ0DWDfq9q5tMxL0A" />
-    <link rel="icon" type="image/png" href="{{ url_for('static', filename='myicon.png') }}">
-
-    
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+    <meta name="color-scheme" content="dark">
+    <meta name="theme-color" content="#0B0B0B">
+    <meta name="description" content="Find your celebrity doppelgänger. Compare your portrait with thousands of public figures, then bring home a PhotoCOPY poster.">
+    <meta name="google-site-verification" content="KmFigbxM-B3eTGU3j9KJg76zqoPZ0DWDfq9q5tMxL0A">
+    <title>PhotoCOPY — Find your celebrity doppelgänger</title>
+    <link rel="icon" href="{{ url_for('static', filename='studio/mark.svg', v=3) }}" type="image/svg+xml">
+    <link rel="preload" href="{{ url_for('static', filename='fonts/bricolage-grotesque-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="{{ url_for('static', filename='fonts/manrope-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v=14) }}">
+    <script src="{{ url_for('static', filename='v3/gsap.min.js', v=1) }}" defer></script>
+    <script src="{{ url_for('static', filename='main.js', v=14) }}" defer></script>
 </head>
 <body>
-    <video id="bgVideo" autoplay muted loop playsinline poster="/static/bg-placeholder.jpg">
-    <source id="bgSource" src="{{ url_for('static', filename='background.mp4') }}" type="video/mp4">
-    <source src="{{ url_for('static', filename='background.webm') }}" type="video/webm">
-</video>
-
-
-
-
-
-    <div class="container">
-        
-        <header class="header">
-            <div class="header-content">
-                <h1 class="title">
-                    <canvas id="header-canvas"></canvas>
-                </h1>
-                <p class="subtitle" id="subtitle">Unlock your useless twin—because why not?</p>
-            </div>
+    <a class="skip-link" href="#studioStage">Skip to the studio</a>
+    <div class="shell">
+        <header class="site-header">
+            <button class="brand" id="brandResetBtn" type="button" aria-label="PhotoCOPY home">
+                {{ icon('copy', 24) }} <span>Photo<span class="brand-accent">COPY</span></span>
+            </button>
+            <nav aria-label="Primary">
+                <a href="#how-it-works">How it works</a>
+                <a href="#about">About</a>
+            </nav>
+            <button class="nav-match" id="navMatch" type="button">Find my match {{ icon('out', 15) }}</button>
         </header>
-        <main class="main-content">
-            <div class="app-grid">
-                <div class="upload-section">
-                    <div class="upload-card">
-                        <div class="upload-header">
-                            <h2><span>Beam</span> Up Your Selfie!</h2>
-                            <p>Drag and drop or click to select</p>
-                        </div>
-                        
-                        <div class="upload-area" id="uploadArea">
-                            <div class="upload-placeholder" id="uploadPlaceholder">
-                                <div class="upload-icon">
-                                    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                        <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
-                                        <circle cx="12" cy="13" r="3"/>
-                                    </svg>
-                                </div>
-                                <div class="upload-text">
-                                    <p class="upload-main-text">Drop your image here</p>
-                                    <p class="upload-sub-text">or click to browse</p>
+
+        <main>
+            <section class="studio" id="studioStage" data-stage="idle" aria-labelledby="studioTitle" tabindex="-1">
+                <div class="stage-error" id="errorBanner" role="alert" hidden>
+                    {{ icon('info', 19) }}
+                    <p id="errorBannerText"></p>
+                    <button class="icon-button" id="errorBannerClose" type="button" aria-label="Dismiss error">{{ icon('close', 19) }}</button>
+                </div>
+                <input class="visually-hidden" id="fileInput" type="file" accept="image/jpeg,image/png,image/webp" data-max-bytes="{{ upload_limit }}" tabindex="-1" aria-label="Choose a portrait">
+
+                <div class="hero" id="uploadStage">
+                    <div class="hero-copy">
+                        <h1 id="studioTitle">
+                            <span class="hero-line"><span>YOU LOOK</span></span>
+                            <span class="hero-line"><span>FAMILIAR<span class="headline-dot" aria-hidden="true">.</span></span></span>
+                        </h1>
+                        <p class="hero-lead">Somewhere in the spotlight, there's a face surprisingly similar to yours.</p>
+
+                        <div class="upload-controls">
+                            <div class="action-row">
+                                <button class="button primary" id="uploadBtn" type="button" aria-describedby="uploadHint">Find my doppelgänger {{ icon('arrow', 19) }}</button>
+                                <button class="button secondary" id="cameraBtn" type="button">{{ icon('camera', 19) }} Use camera</button>
+                            </div>
+
+                            <div class="studio-utility" id="heroModeDock">
+                                <div class="mode-inline" id="modeControlGroup">
+                                    <div class="mode-switch" id="modeBar" role="radiogroup" aria-label="Match mode" aria-describedby="modeHint">
+                                        <button id="modeStandardBtn" type="button" role="radio" aria-checked="true">Standard match</button>
+                                        <button id="modeCrossBtn" type="button" role="radio" aria-checked="false" tabindex="-1">Cross-gender</button>
+                                    </div>
+                                    <p class="mode-hint" id="modeHint">Search the full gallery for your closest lookalikes.</p>
                                 </div>
                             </div>
-                            <img id="previewImage" class="preview-image" alt="Preview" style="display: none;">
-                            <input type="file" id="fileInput" accept="image/*" style="display: none;">
-                        </div>
 
-                        <div class="upload-actions">
-                            <button class="btn btn-primary" id="uploadBtn">
-                                Choose Image
-                            </button>
-                            <button class="btn btn-primary" id="cameraBtn">
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align: middle; margin-right: 5px;">
-                                    <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
-                                    <circle cx="12" cy="13" r="3"/>
-                                </svg>
-                                Use Camera
-                            </button>
-                            <button class="btn btn-secondary" id="clearBtn" style="display: none;">
-                                Clear
-                            </button>
+                            <p class="upload-hint" id="uploadHint">
+                                <span class="pointer-hint">Drop a portrait anywhere in the studio. </span>JPG, PNG or WebP up to {{ (upload_limit / 1048576)|round(1)|int }} MB. Processed in server memory only.
+                            </p>
+                            <div class="sample-row">
+                                <button class="text-action" id="sampleBtn" type="button" data-sample="{{ url_for('static', filename='studio/sample-mae-jemison.jpg') }}" data-sample-name="Mae Jemison">Try a sample portrait {{ icon('out', 14) }}</button>
+                            </div>
                         </div>
+                    </div>
 
-                        <div class="upload-info">
-                            <p>Supported formats: Make sure it is an image of some sort.</p>
+                    <div class="hero-art" id="heroArt" aria-label="Two archival publicity portraits">
+                        <div class="hero-prints">
+                            <span class="plate-ticks" aria-hidden="true"></span>
+                            <figure class="hero-print hero-print-back">
+                                <figcaption class="hero-cap hero-cap-top">
+                                    <a href="https://commons.wikimedia.org/wiki/File:Montgomery_Clift_by_Max_Coplan,_1950.jpg" target="_blank" rel="noopener noreferrer">Montgomery Clift</a>
+                                </figcaption>
+                                <div class="hero-image">
+                                    <img src="{{ url_for('static', filename='v3/montgomery-clift-512.webp') }}" srcset="{{ url_for('static', filename='v3/montgomery-clift-384.webp') }} 384w, {{ url_for('static', filename='v3/montgomery-clift-512.webp') }} 512w" sizes="(max-width: 740px) 48vw, (max-width: 1100px) 26vw, 320px" width="512" height="640" alt="Black-and-white publicity portrait of Montgomery Clift" decoding="async">
+                                </div>
+                            </figure>
+                            <figure class="hero-print hero-print-front">
+                                <div class="hero-image">
+                                    <img src="{{ url_for('static', filename='v3/james-dean-640.webp') }}" srcset="{{ url_for('static', filename='v3/james-dean-384.webp') }} 384w, {{ url_for('static', filename='v3/james-dean-640.webp') }} 640w" sizes="(max-width: 740px) 56vw, (max-width: 1100px) 32vw, 420px" width="640" height="800" alt="Black-and-white publicity portrait of James Dean" fetchpriority="high" decoding="async">
+                                </div>
+                                <figcaption class="hero-cap hero-cap-bottom">
+                                    <a href="https://commons.wikimedia.org/wiki/File:James_Dean_ca_1955.jpg" target="_blank" rel="noopener noreferrer">James Dean</a>
+                                </figcaption>
+                            </figure>
                         </div>
                     </div>
                 </div>
 
-                <div class="results-section">
-                    <div class="results-card">
-                        <div class="results-header">
-                            <h2><span>Starring:</span> You, in a role you never auditioned for!</h2>
-                            <p>Celebrity lookalike detection</p>
+                <section class="photo-review frame-workspace" id="selectedStage" aria-labelledby="selectedTitle" hidden>
+                    <figure class="contact-print">
+                        <div class="contact-strip" aria-hidden="true">
+                            <span>CONTACT PROOF // 01A</span>
+                            <span class="proof-dot"></span>
                         </div>
-
-                        <div class="results-content" id="resultsContent">
-                            <div class="results-placeholder" id="resultsPlaceholder">
-                                <div class="results-icon">
-                                    <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                                        <path d="M9 11l3-3 3 3"/>
-                                        <path d="M21 12c0 1.268-.63 2.39-1.593 3.068a3.745 3.745 0 0 1-1.043 3.296 3.745 3.745 0 0 1-3.296 1.043A3.745 3.745 0 0 1 12 21c-1.268 0-2.39-.63-3.068-1.593a3.745 3.745 0 0 1-3.296-1.043 3.745 3.745 0 0 1-1.043-3.296A3.745 3.745 0 0 1 3 12c0-1.268.63-2.39 1.593-3.068a3.745 3.745 0 0 1 1.043-3.296 3.745 3.745 0 0 1 3.296-1.043A3.745 3.745 0 0 1 12 3c1.268 0 2.39.63 3.068 1.593a3.745 3.745 0 0 1 3.296 1.043 3.745 3.745 0 0 1 1.043 3.296A3.745 3.745 0 0 1 21 12z"/>
-                                    </svg>
-                                </div>
-                                <div class="results-text">
-                                    <p class="results-main-text">Face First—Upload Required!</p>
-                                    <p class="results-sub-text">Get ready—your blockbuster clone is about to make its debut!</p>
-                                </div>
-                            </div>
-
-                            <div class="results-display" id="resultsDisplay" style="display: none;">
-                                <div class="match-info" id="matchInfo">
-                                    <div class="matched-image-container">
-                                        <img id="matchedImage" class="matched-image" alt="Matched celebrity">
-                                        <div class="verified-badge" id="verifiedBadge" style="display: none;">
-                                            <span id="verifiedPercent"></span> 
-                                        </div>
-                                    </div>
-                                    <div class="match-details" id="matchDetails" style="display: none;">
-                                        <h3 id="matchedName" class="matched-name"></h3>
-                                        <p id="matchedMovie" class="matched-movie"></p>
-                                    </div>
-                                </div>
-
-                                <div class="roast-container" id="roastContainer" style="display: none;">
-                                    <p class="roast-title">WithoutChaya AI Says:</p>
-                                    <p class="roast-message" id="roastMessage"></p>
-                                </div>
-                            </div>
-                            <div class="loading-state" id="loadingState" style="display: none;">
-                                <div class="match-finder-animation">
-                                </div>
-                                <p class="loading-text">Analyzing your image...</p>
-                                <p class="loading-subtext">Searching faces for your twin...</p>
-                            </div>
-
+                        <div class="contact-media">
+                            <img id="selectedPreview" alt="Portrait ready to submit">
+                            <span class="frame-ticks" aria-hidden="true"></span>
                         </div>
+                        <figcaption class="contact-caption">
+                            <span id="selectedFilename">Selected portrait</span>
+                            <span id="selectedFileMeta"></span>
+                        </figcaption>
+                    </figure>
+                    <div class="frame-copy">
+                        <h1 id="selectedTitle" tabindex="-1">Review your portrait.</h1>
+                        <p>A front-facing frame in even light gives the sharpest comparison. Check your crop before searching the archive.</p>
+                        <div class="mode-slot" id="selectedModeSlot"></div>
+                        <div class="action-row frame-primary-actions">
+                            <button class="button primary" id="matchBtn" type="button">Find my doppelgänger {{ icon('arrow', 19) }}</button>
+                        </div>
+                        <div class="action-row photo-edits">
+                            <button class="text-action" id="replaceBtn" type="button">Replace photo</button>
+                            <button class="text-action" id="replaceCameraBtn" type="button">{{ icon('camera', 16) }} Use camera</button>
+                            <button class="text-action" id="removeBtn" type="button">Remove</button>
+                        </div>
+                        <p class="privacy-note">Photos are analyzed in server memory only and are not stored or published.</p>
+                    </div>
+                </section>
 
-                        <div class="results-actions" id="resultsActions" style="display: none;">
-                            <button class="btn btn-outline" id="shareBtn">
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                    <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/>
-                                    <polyline points="16,6 12,2 8,6"/>
-                                    <line x1="12" y1="2" x2="12" y2="15"/>
-                                </svg>
-                                Share Result
-                            </button>
-                            <button class="btn btn-primary" id="retryBtn">
-                                Try Another Image
+                <section class="frame-workspace processing" id="loadingStage" aria-labelledby="loadingTitle" hidden>
+                    <figure class="contact-print">
+                        <div class="contact-strip" aria-hidden="true">
+                            <span>SCANNING // EXPOSURE GATE</span>
+                            <span class="proof-dot is-live"></span>
+                        </div>
+                        <div class="contact-media scan-media">
+                            <img id="loadingPreviewImage" alt="Portrait being matched">
+                            <span class="scan-veil" aria-hidden="true"></span>
+                            <span class="scan-corners" aria-hidden="true"></span>
+                            <span class="scan-line" aria-hidden="true"></span>
+                        </div>
+                    </figure>
+                    <div class="frame-copy">
+                        <div role="status" aria-live="polite">
+                            <p class="technical scan-kicker" id="loadingStepTag">STAGE 01 // ARCHIVE PASS</p>
+                            <h1 id="loadingTitle">Examining your portrait…</h1>
+                            <p id="loadingSubtitle">Preparing your frame before searching the public-figure archive.</p>
+                        </div>
+                        <button class="button secondary" id="cancelMatchBtn" type="button">Cancel search</button>
+                    </div>
+                </section>
+
+                <section class="result-stage" id="resultStage" aria-labelledby="matchName" hidden>
+                    <div class="result-bar">
+                        <p class="result-eyebrow">MEET YOUR OTHER SELF.</p>
+                        <div class="result-meta-bar">
+                            <span class="technical" id="matchRank">Match 1 of 3</span>
+                            <button class="mode-pill-toggle" id="resultModeSwitchBtn" type="button" aria-label="Toggle cross-gender search">
+                                Mode: <strong id="modeSelection">Standard</strong>
                             </button>
                         </div>
                     </div>
+
+                    <div class="result-heading">
+                        <div class="result-name">
+                            <h1 id="matchName" tabindex="-1">Celebrity match</h1>
+                        </div>
+                        <div class="score-block" id="scoreBlock" hidden>
+                            <button class="score-button" id="scoreInfoBtn" type="button" aria-label="Explain resemblance score" aria-haspopup="dialog" aria-controls="scoreInfoModal">
+                                <span class="score-value-row">
+                                    <strong id="verifiedPercent" aria-hidden="true">0%</strong>
+                                    <span class="score-info-chip" aria-hidden="true">{{ icon('info', 16) }}</span>
+                                </span>
+                                <span class="score-label">Resemblance · Why?</span>
+                            </button>
+                            <span class="score-rule" aria-hidden="true"><span id="scoreFill"></span></span>
+                        </div>
+                    </div>
+
+                    <p class="result-notice" id="matchModeNote" role="status" hidden></p>
+                    <p class="result-notice" id="multipleFacesNote" hidden>Multiple faces detected. Comparing the primary foreground face.</p>
+                    <span class="visually-hidden" id="comparisonAnnouncement" role="status"></span>
+
+                    <div class="portrait-pair">
+                        <figure class="result-print">
+                            <div class="result-photo">
+                                <img id="previewImage" alt="Your portrait">
+                                <span class="frame-ticks" aria-hidden="true"></span>
+                            </div>
+                            <figcaption>
+                                <span id="referenceCaption">Your photo</span>
+                                <a class="source-link" id="sampleSource" href="https://commons.wikimedia.org/wiki/File:Mae_Carol_Jemison_(cropped_2).jpg" target="_blank" rel="noopener noreferrer" aria-label="Open sample portrait source" hidden>Source {{ icon('out', 14) }}</a>
+                            </figcaption>
+                        </figure>
+                        <figure class="result-print">
+                            <div class="result-photo">
+                                <img id="matchedImage" alt="Matched portrait" referrerpolicy="no-referrer" hidden>
+                                <span class="frame-ticks" aria-hidden="true"></span>
+                                <p class="portrait-status" id="portraitStatus" role="status"></p>
+                            </div>
+                            <figcaption>
+                                <span id="twinLabel">Matched portrait</span>
+                                <a class="source-link" id="matchSource" target="_blank" rel="noopener noreferrer" aria-label="Open match portrait source" hidden>Source {{ icon('out', 14) }}</a>
+                            </figcaption>
+                        </figure>
+                    </div>
+
+                    <div class="result-notes">
+                        <div id="matchCommentary" class="commentary" hidden>
+                            <h2 id="commentaryHeading">Why this match?</h2>
+                            <p id="commentaryText"></p>
+                            <button class="text-action inline-detail-btn" id="openScoreDetailsLink" type="button">Inspect score breakdown {{ icon('info', 15) }}</button>
+                        </div>
+                        <p class="result-disclaimer">Visual resemblance estimate intended for entertainment only — not identity verification.</p>
+                    </div>
+
+                    <section class="alternate-matches" id="runnerUpsContainer" aria-labelledby="alternateTitle" hidden>
+                        <div class="archive-heading">
+                            <h2 id="alternateTitle">Compare top matches</h2>
+                            <div class="archive-nav">
+                                <button class="icon-button" id="prevMatch" type="button" aria-label="Previous match" aria-controls="runnerUpsList">{{ icon('back', 20) }}</button>
+                                <button class="icon-button" id="nextMatch" type="button" aria-label="Next match" aria-controls="runnerUpsList">{{ icon('arrow', 20) }}</button>
+                            </div>
+                        </div>
+                        <div class="archive-strip-wrap">
+                            <div class="archive-strip" id="runnerUpsList"></div>
+                        </div>
+                    </section>
+
+                    <div class="action-row result-actions">
+                        <button class="button primary" id="shareBtn" type="button">Share poster {{ icon('out', 17) }}</button>
+                        <button class="button secondary" id="retryBtn" type="button">New photo</button>
+                        <button class="button secondary" id="resultCameraBtn" type="button">{{ icon('camera', 17) }} Retake</button>
+                        <button class="text-action reset" id="clearBtn" type="button">Reset studio</button>
+                    </div>
+                </section>
+            </section>
+
+            <section class="method" id="how-it-works" aria-labelledby="methodTitle">
+                <div>
+                    <h2 id="methodTitle">How it works.</h2>
+                    <p>{% if faces_count %}Search {{ "{:,}".format(faces_count) }} indexed portraits{% if people_count %} of {{ "{:,}".format(people_count) }} public figures{% endif %}.{% else %}The portrait gallery is unavailable.{% endif %}</p>
                 </div>
-            </div>
+                <ol>
+                    <li><strong><span class="step-num">01</span> Choose a portrait.</strong><span>Upload a front-facing photo or snap one directly with your camera.</span></li>
+                    <li><strong><span class="step-num">02</span> Search the archive.</strong><span>Dual facial encoders score resemblance against the indexed public-figure gallery.</span></li>
+                    <li><strong><span class="step-num">03</span> Keep the poster.</strong><span>Inspect why each face matched, switch modes, or download a side-by-side poster.</span></li>
+                </ol>
+            </section>
         </main>
 
-       <footer class="footer">
-          <div class="footer-version">V2</div>
-        
-          <p>&copy; 2025 PhotoCOPY. Powered by Team WithoutCHAYA.</p>
+        <footer class="site-footer" id="about">
+            <div>
+                <h2>About PhotoCOPY</h2>
+                <p>Team WithoutCHAYA’s very serious project about finding your celebrity twin.</p>
+                <p class="footer-credit">Editorial plates via Wikimedia Commons. Uploads stay ephemeral in server memory.</p>
+            </div>
+            <div class="footer-links">
+                <a href="https://murugnn.vercel.app/" target="_blank" rel="noopener noreferrer">Built by S Murugan {{ icon('out', 15) }}</a>
+                <a href="https://buymeacoffee.com/murugnn9d" target="_blank" rel="noopener noreferrer">Support the project {{ icon('out', 15) }}</a>
+            </div>
         </footer>
-        
-    </div> 
-    <div class="camera-modal" id="cameraModal">
-        <div class="camera-content">
-            <video id="webcamVideo" autoplay playsinline></video>
-            <canvas id="snapshotCanvas" style="display: none;"></canvas>
-            <div class="camera-actions">
-                <button class="btn btn-primary" id="snapBtn">Snap Photo</button>
-                <button class="btn btn-secondary" id="cancelCameraBtn">Cancel</button>
+    </div>
+
+    <dialog class="modal" id="cameraModal" aria-labelledby="cameraTitle">
+        <div class="modal-sheet">
+            <div class="modal-head">
+                <h2 id="cameraTitle">Take a portrait</h2>
+                <button class="icon-button" id="closeCameraX" type="button" aria-label="Close camera">{{ icon('close', 20) }}</button>
+            </div>
+            <div class="camera-viewport">
+                <video id="webcamVideo" autoplay playsinline muted aria-label="Live camera preview"></video>
+                <span class="camera-reticle" aria-hidden="true"></span>
+                <p class="portrait-status" id="cameraStatus" role="status">Waiting for camera access…</p>
+            </div>
+            <canvas id="snapshotCanvas" hidden></canvas>
+            <div class="action-row modal-actions">
+                <button class="button primary" id="snapBtn" type="button" disabled>Take photo</button>
+                <button class="button secondary" id="cancelCameraBtn" type="button">Cancel</button>
             </div>
         </div>
-    </div>
-    
-    <div class="share-modal" id="shareModal">
-        <div class="share-content">
-            <h3>Share Your Match</h3>
-            <div id="sharePreviewLoader" style="display: none;">
-                <div classs="loading-spinner"></div>
-                <p style="margin-top: 15px; color: var(--text-secondary);">Creating your collage...</p>
+    </dialog>
+
+    <dialog class="modal" id="shareModal" aria-labelledby="shareTitle">
+        <div class="modal-sheet">
+            <div class="modal-head">
+                <h2 id="shareTitle">Your PhotoCOPY poster</h2>
+                <button class="icon-button" id="closeShareX" type="button" aria-label="Close share poster">{{ icon('close', 20) }}</button>
             </div>
-            <div id="sharePreviewContent" style="display: none;">
-                <p style="font-size: 0.9rem; color: var(--text-muted); margin-bottom: 15px;">
-                    Here's a preview of your shareable image:
-                </p>
-                <canvas id="collageCanvas" style="width: 100%; max-width: 400px; height: auto; border-radius: 8px;"></canvas>
-                <div class="share-actions">
-                    <button class="btn btn-primary" id="shareNowBtn">Share Now</button>
-                    <button class="btn btn-secondary" id="downloadBtn">Download Image</button>
-                    <button class="btn btn-outline" id="cancelShareBtn">Cancel</button>
+            <p id="sharePreviewLoader" role="status">Composing your screening poster…</p>
+            <div id="sharePreviewContent" hidden>
+                <canvas id="collageCanvas" class="collage-canvas" role="img" aria-label="Shareable poster with both portraits"></canvas>
+                <div class="action-row modal-actions">
+                    <button class="button primary" id="downloadBtn" type="button">Download JPG</button>
+                    <button class="button secondary" id="shareNowBtn" type="button" hidden>Share</button>
                 </div>
             </div>
         </div>
-    </div>
+    </dialog>
 
-    <script src="{{ url_for('static', filename='main.js') }}?v=3.0"></script> 
-
-    <div id="coffeeTag">
-    <img id="coffeeImg" src="{{ url_for('static', filename='buymeacoffee.png') }}">
-</div>
-
-
-<script>
-document.addEventListener("DOMContentLoaded", () => {
-    const tag = document.getElementById("coffeeTag");
-    const img = document.getElementById("coffeeImg");
-    const url = "https://buymeacoffee.com/murugnn9d";
-
-    let dragging = false;
-    let sx = 0, sy = 0;
-
-    function vibrate() {
-        if (navigator.vibrate) navigator.vibrate([40, 30, 40]);
-    }
-
-    function spinAndRedirect() {
-        vibrate();
-        img.classList.add("vibrospin");
-        setTimeout(() => {
-            img.classList.remove("vibrospin");
-            window.location.href = url;
-        }, 900);
-    }
-
-    function snapToSide() {
-        const r = tag.getBoundingClientRect();
-        const mid = window.innerWidth / 2;
-
-        tag.style.transition = "left 0.25s ease, right 0.25s ease, top 0.25s ease";
-
-        if (r.left + r.width / 2 < mid) {
-            tag.style.left = "10px";
-            tag.style.right = "auto";
-        } else {
-            tag.style.right = "10px";
-            tag.style.left = "auto";
-        }
-    }
-
-    tag.addEventListener("click", () => {
-        if (!dragging) spinAndRedirect();
-    });
-
-    tag.addEventListener("mousedown", e => {
-        dragging = true;
-        tag.style.transition = "none";
-        const r = tag.getBoundingClientRect();
-        sx = e.clientX - r.left;
-        sy = e.clientY - r.top;
-    });
-
-    document.addEventListener("mousemove", e => {
-        if (!dragging) return;
-        tag.style.left = e.clientX - sx + "px";
-        tag.style.top = e.clientY - sy + "px";
-        tag.style.right = "auto";
-    });
-
-    document.addEventListener("mouseup", () => {
-        if (!dragging) return;
-        dragging = false;
-        snapToSide();
-    });
-
-    tag.addEventListener("touchstart", e => {
-        dragging = true;
-        tag.style.transition = "none";
-        const t = e.touches[0];
-        const r = tag.getBoundingClientRect();
-        sx = t.clientX - r.left;
-        sy = t.clientY - r.top;
-    }, { passive: true });
-
-    tag.addEventListener("touchmove", e => {
-        const t = e.touches[0];
-        tag.style.left = t.clientX - sx + "px";
-        tag.style.top = t.clientY - sy + "px";
-        tag.style.right = "auto";
-        e.preventDefault();
-    }, { passive: false });
-
-    tag.addEventListener("touchend", () => {
-        dragging = false;
-        snapToSide();
-    });
-});
-</script>
-
-
- <div id="secretOverlay"></div>
-
+    <dialog class="modal" id="scoreInfoModal" aria-labelledby="scoreInfoTitle">
+        <div class="modal-sheet">
+            <div class="modal-head">
+                <h2 id="scoreInfoTitle">Why this match</h2>
+                <button class="icon-button" id="closeScoreInfoX" type="button" aria-label="Close score explanation">{{ icon('close', 20) }}</button>
+            </div>
+            <p class="score-lead-note" id="scoreInfoLiveNote"></p>
+            <p class="score-context">Scores reflect calibrated facial embedding similarity across this gallery — lighting, expression, and head angle affect the percentage.</p>
+            <p class="score-context" id="scoreDiffNote"></p>
+            <details class="score-details" open>
+                <summary>Feature &amp; model breakdown</summary>
+                <ul class="score-tiers" id="scoreReasonsList"></ul>
+                <p class="score-context score-photo-note" id="scorePhotoNote"></p>
+            </details>
+        </div>
+    </dialog>
+    <noscript><p class="noscript">Enable JavaScript to upload a portrait and view your matches.</p></noscript>
 </body>
 </html>

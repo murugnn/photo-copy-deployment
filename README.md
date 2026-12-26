@@ -1,136 +1,66 @@
-<img width="3188" height="1202" alt="frame (3)" src="https://github.com/user-attachments/assets/517ad8e9-ad22-457d-9538-a9e62d137cd7" />
+# Photocopy
 
+Find your public-figure lookalike from a photo or webcam capture. Compare up to three distinct people, explore the resemblance scores, and download a side-by-side share card.
 
-# Photo-COPY 🎯
+Built by [S Murugan](https://murugnn.vercel.app/) with Team WithoutCHAYA.
 
+## Run locally
 
-## Basic Details
-### Team Name: WithoutChaya
+Use Python 3.10, Git, CMake and a C++ compiler for the dlib dependency.
 
-
-### Team Members
-- Team Lead: S Murugan - NSS COLLEGE OF ENGINEERING PALAKKAD
-
-### Project Description
-
-Snap a selfie and let our app find your zany celebrity doppelganger from a wild database of famous faces—emotions and weird surprises guaranteed! Whether you get your lookalike or a totally unexpected match, it’s all about pointless fun and sharing laughs with friends. Everyone gets a twin—even if it makes no sense!
-
-### The Problem (that doesn't exist)
-
-We’re solving the age-old dilemma of not knowing which random celebrity (or object!) you sort of, kind of, barely resemble in the silliest way possible. Our app matches your selfie to a “doppelganger” for no reason at all—removing any actual sense of purpose, but adding heaps of laughter and absurdity to your day. Because the world clearly needed a pointless way to discover your totally useless twin!
-
-### The Solution (that nobody asked for)
-
-We’re tackling the world’s most pointless identity crisis with the power of AI and a database full of celebrity faces! Just upload your selfie, and our app launches into action—scanning pixels, making wild guesses, and matching you with your absurdly unexpected lookalike. It’s technical wizardry with zero real-world benefit, designed only to spark surprise, laughter, and maybe a little confusion. Because sometimes, you don’t need a real solution—just a really silly one!
-
-## Technical Details
-### Technologies/Components Used
-For Software:
-- Python, Javascript, HTML, CSS
-- Flask
-- face_recognition, numpy, groq, werkzeug
-- [Tools used]
-
-### Implementation
-
-**PhotoCOPY** is an interactive full-stack web application designed to provide a uniquely entertaining and personalized user experience by merging advanced facial recognition with the creative power of generative AI.  
-
-At its core, the application allows users to upload a selfie and discover their celebrity lookalike from a curated database of images. Built on a robust Python backend powered by the **Flask** framework, PhotoCOPY leverages the `face_recognition` library to perform a sophisticated analysis of facial features, ensuring a quick and accurate match for the user.  
-
----
-
-#### **User Journey**
-The user journey is designed to be seamless and intuitive:  
-- The **frontend**, constructed with modern **HTML5, CSS3, and Vanilla JavaScript**, offers a responsive and dynamic interface where users can drag and drop or select an image file.  
-- Upon submission, the application provides real-time feedback with a loading animation while the backend processes the request.  
-- The server identifies the user's facial encoding, compares it against the pre-computed database of celebrity encodings, and pinpoints the closest match with remarkable efficiency.  
-
----
-
-#### **AI Integration**
-What truly sets PhotoCOPY apart is its innovative integration of a **Large Language Model** to enhance user engagement:  
-- After a doppelgänger is identified, the application makes a secure API call to the **Groq Cloud**, feeding context to the high-speed **Llama3** model.  
-- In return, it receives a witty, sarcastic, and contextually relevant roast based on the user's celebrity match.  
-
-This AI-generated content transforms the experience from a simple utility into a fun, shareable, and memorable interaction — demonstrating a practical and creative application of modern AI services within a web environment.  
-
----
-
-#### **Project Overview**
-Ultimately, PhotoCOPY stands as a comprehensive project that:  
-- Showcases the successful fusion of **computer vision**, **full-stack web development**, and **third-party AI services**.  
-- Represents a complete, deployable application with a clear architectural flow from client-side interaction to backend logic to secure external API communication.  
-- Highlights technical proficiency across multiple domains.  
-- Underscores the potential for creating compelling digital experiences by creatively combining different cutting-edge technologies.  
-
-# Installation
-
-1. Clone the repository
-
-```bash
-    git clone https://github.com/murugnn/photo-copy.git
-    cd photo-copy
+```sh
+python3.10 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python app.py
 ```
 
-# Run
+Open http://localhost:5000. Camera capture also works over HTTPS. `GET /health` reports the loaded index and models.
 
-2. Install the dependencies
+Run the production server directly or in Docker.
 
-```bash
-    pip install -r requirements.txt
+```sh
+gunicorn --bind 0.0.0.0:5000 --workers=1 --threads=4 --preload app:app
+
+docker build -t photocopy .
+docker run --rm -p 5000:5000 photocopy
 ```
 
-3. Scan the database folder
+The defaults use the shipped index and models. See [`.env.example`](.env.example) for the upload size, port, local gallery fallback, and OpenCV thread limit.
 
-```bash
-    python create_db.py
+## Matching pipeline
+
+1. The browser downsizes large uploads to an 800px long edge. The server decodes photos in memory, respects EXIF orientation, and bounds both compressed and decoded size.
+2. YuNet finds the primary face. The pipeline can recover rotated, tightly cropped or poorly lit photos. Aligned dlib and SFace embeddings are compared against the precomputed gallery.
+3. The ranker evaluates the gallery in a single similarity pass per mode. It favors clearer reference photos when scores are close, groups repeated names, and expands its shortlist when duplicates would otherwise leave empty slots.
+4. Cross-gender mode searches a different appearance group when there is a usable cue and explicitly shows a full-gallery fallback otherwise. The resemblance percentage is an illustrative display of the model score.
+5. A face-centered comparison crop comes back with the result. Portrait downloads happen separately from matching. Shipped portraits have local copies, source links and, where available, precomputed landmark measurements.
+
+Uploads are processed without saving them to disk. Both the comparison preview and share card are session data. The browser creates the share card on demand.
+
+## Portrait gallery
+
+The index includes **7,743 portraits** of **5,137 named public figures**. This update added 22 face-centered public-domain portraits, with per-file sources and licenses in [the portrait manifest](static/portraits/manifest.json). The opening uses public-domain gallery portraits. The sample button runs a search from an attributed NASA portrait of Mae Jemison.
+
+To add sources to the shipped index, install the indexing dependencies and build using the existing manifest plus the new records. Existing entries are reused when their URLs remain in the input manifest.
+
+```sh
+pip install -r requirements-dev.txt
+
+# Refresh the shipped collection using its local portrait copies.
+python create_db.py --remote-only --remote-manifest remote_faces.json --include-bundled --dedup-threshold 0.94
+
+# Discover supplemental candidates for review and merge into your build manifest.
+python fetch_faces.py --source celebrities --remote-manifest remote_candidates.json --discover-only --limit 12500
 ```
 
-4. Run the flask server
+Use the same manifest for index and portrait metadata. The match API evaluates the full gallery to report its similarity percentile.
 
-```bash
-    python app.py
+## Validate
+
+```sh
+python -m pytest -q
+node --check static/main.js
 ```
 
-The port will be available at http://localhost:5000
-
-### Project Documentation
-For Software:
-
-# Screenshots (Add at least 3)
-
-Backend logic
-
-![Description](assets/test3.png)
----
-App UI
-
-![Description](assets/test1.png)
-
-![Description](assets/test2.png)
----
-The output with an AI roast too..
-
-![Description](assets/test4.png)
----
-# Diagrams
-
-![Description](assets/processflow.png)
----
-### Project Demo
-# Video
-
-[![Watch the video](assets/test1.png)](https://drive.google.com/file/d/1-tw23jzAz_evkVtHiGQ2GEWD1_UPrSF8/view?usp=sharing)
-
-
-## Team Contributions
-- S Murugan
-
----
-Made with ❤️ at TinkerHub Useless Projects 
-
-![Static Badge](https://img.shields.io/badge/TinkerHub-24?color=%23000000&link=https%3A%2F%2Fwww.tinkerhub.org%2F)
-![Static Badge](https://img.shields.io/badge/UselessProjects--25-25?link=https%3A%2F%2Fwww.tinkerhub.org%2Fevents%2FQ2Q1TQKX6Q%2FUseless%2520Projects)
-
-
-
+See [the design system](DESIGN.md) for the studio’s visual direction.

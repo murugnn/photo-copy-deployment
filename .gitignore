@@ -1,1 +1,15 @@
 .env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+*.tmp.*.npy
+.venv/
+venv/
+uploads/
+.pytest_cache/
+.coverage
+remote_candidates.json
+static/generic_face_database/
+static/background.mp4
+static/video.mp4
