@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -263,9 +264,12 @@ def test_home_health_and_face_thumbnail_serving(tmp_path):
     assert 'id="modeCrossBtn"' in html
     assert 'id="scoreInfoBtn"' in html
     assert 'id="scoreInfoModal"' in html
+    assert 'id="errorBannerTitle"' in html
     assert 'id="roastContainer"' not in html
     assert 'id="secretHoldBar"' not in html
     assert "bg-placeholder.jpg" not in html
+    detail_js = (Path(__file__).resolve().parent.parent / "static/js/detailView.js").read_text(encoding="utf-8")
+    assert "portrait_credit" not in detail_js.split("drawCosmosPoster", 1)[1]
 
     health_resp = client.get("/health")
     assert health_resp.status_code == 200

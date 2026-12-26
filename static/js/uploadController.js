@@ -7,12 +7,34 @@ function formatBytes(bytes) {
     return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
+function splitErrorNotice(raw) {
+    const clean = String(raw || '').trim();
+    const dotIdx = clean.indexOf('. ');
+    if (dotIdx > 0 && dotIdx < clean.length - 2) {
+        return {
+            title: clean.slice(0, dotIdx),
+            detail: clean.slice(dotIdx + 2),
+        };
+    }
+    if (/JPG, PNG, or WebP/i.test(clean)) {
+        return { title: 'Unsupported file type', detail: clean };
+    }
+    if (/under \d+ MB/i.test(clean)) {
+        return { title: 'Photograph too large', detail: clean };
+    }
+    if (/Could not read/i.test(clean)) {
+        return { title: 'Unreadable photograph', detail: clean };
+    }
+    return { title: clean, detail: '' };
+}
+
 export class UploadController {
     constructor({ onSubmitPhoto, onBackToGallery }) {
         this.overlay = document.getElementById('uploadOverlay');
         this.dropZone = document.getElementById('uploadDropZone');
         this.fileInput = document.getElementById('fileInput');
         this.errorBanner = document.getElementById('errorBanner');
+        this.errorTitle = document.getElementById('errorBannerTitle');
         this.errorText = document.getElementById('errorBannerText');
         this.previewImg = document.getElementById('uploadPreviewImg');
         this.dropFrame = document.getElementById('dropFrame');
@@ -142,13 +164,18 @@ export class UploadController {
     }
 
     showError(message) {
-        this.errorText.textContent = message;
+        const { title, detail } = splitErrorNotice(message);
+        if (this.errorTitle) this.errorTitle.textContent = title;
+        this.errorText.textContent = detail;
+        this.errorText.hidden = !detail;
         this.errorBanner.hidden = false;
     }
 
     clearError() {
         this.errorBanner.hidden = true;
+        if (this.errorTitle) this.errorTitle.textContent = '';
         this.errorText.textContent = '';
+        this.errorText.hidden = false;
     }
 
     handleFile(file) {

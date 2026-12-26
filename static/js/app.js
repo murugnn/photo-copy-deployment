@@ -6,9 +6,9 @@ import {
     requestCelebrityMatches,
 } from './api.js?v=9';
 import { RibbonStage } from './ribbonStage.js';
-import { UploadController } from './uploadController.js?v=7';
+import { UploadController } from './uploadController.js?v=8';
 import { SpiralScene } from './spiral/SpiralScene.js';
-import { DetailView } from './detailView.js?v=8';
+import { DetailView } from './detailView.js?v=9';
 
 class PhotoCopyApp {
     constructor() {
@@ -161,6 +161,7 @@ class PhotoCopyApp {
     }
 
     async startSearchFlow({ photo, previewUrl, sampleName, crossGender }) {
+        this.upload.clearError();
         this.submittedPhoto = photo;
         this.userPreviewDataUrl = previewUrl;
         this.sampleName = sampleName;

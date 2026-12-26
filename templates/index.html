@@ -9,6 +9,7 @@
     {% elif name == 'upload' %}<path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
     {% elif name == 'close' %}<path d="m6 6 12 12M18 6 6 18"/>
     {% elif name == 'info' %}<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>
+    {% elif name == 'alert' %}<circle cx="12" cy="12" r="9"/><path d="M12 8.2v4.6m0 3.2h.01"/>
     {% elif name == 'coffee' %}<path d="M17 8h1.5a2.5 2.5 0 0 1 0 5H17"/><path d="M4 8h13v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V8z"/><path d="M7.5 3.5c0 1.2 1 1.7 1 2.8m4-2.8c0 1.2 1 1.7 1 2.8"/>
     {% endif %}
 </svg>
@@ -28,11 +29,11 @@
     <link rel="icon" href="{{ url_for('static', filename='studio/mark.svg', v=4) }}" type="image/svg+xml">
     <link rel="preload" href="{{ url_for('static', filename='fonts/hanken-grotesk-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css', v=6) }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css', v=8) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css', v=9) }}">
     <script src="{{ url_for('static', filename='vendor/gsap/gsap.min.js') }}" defer></script>
     <script src="{{ url_for('static', filename='vendor/gsap/Observer.min.js') }}" defer></script>
     <script id="initialGalleryData" type="application/json">{{ initial_gallery | tojson }}</script>
-    <script type="module" src="{{ url_for('static', filename='js/app.js', v=9) }}"></script>
+    <script type="module" src="{{ url_for('static', filename='js/app.js', v=10) }}"></script>
 </head>
 <body>
     <a class="skip-link" href="#studioStage">Skip to portrait finder</a>
@@ -57,6 +58,15 @@
                 </div>
             </header>
 
+            <div class="stage-error-banner" id="errorBanner" role="alert" hidden>
+                <span class="error-banner-icon" aria-hidden="true">{{ icon('alert', 17) }}</span>
+                <div class="error-banner-copy">
+                    <p class="error-banner-title" id="errorBannerTitle"></p>
+                    <p class="error-banner-detail" id="errorBannerText"></p>
+                </div>
+                <button class="error-banner-close" id="errorBannerClose" type="button" aria-label="Dismiss error">{{ icon('close', 15) }}</button>
+            </div>
+
             <!-- Floating Orbital Field of Celebrity Portraits (75% Indian Artists) -->
             <div class="ribbon-curtain" id="ribbonCurtain" aria-hidden="true">
                 <div class="ribbon-rows-stage" id="ribbonRowsStage"></div>
@@ -67,11 +77,6 @@
             <div class="upload-overlay" id="uploadOverlay">
                 <div class="upload-center-slot" id="uploadCenterSlot">
                     <div class="upload-panel" id="uploadDropZone">
-                        <div class="stage-error-banner" id="errorBanner" role="alert" hidden>
-                            <span id="errorBannerText"></span>
-                            <button class="icon-pill-btn" id="errorBannerClose" type="button" aria-label="Dismiss error">{{ icon('close', 16) }}</button>
-                        </div>
-
                         <!-- Cosmos Hero Title & Same-Square Upload / Preview -->
                         <div class="cosmos-hero-block">
                             <h1 class="cosmos-hero-title" id="uploadTitle" tabindex="-1">

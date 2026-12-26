@@ -214,7 +214,7 @@ export class DetailView {
 
     drawCosmosPoster(user, twin, match, sampleLabel = null) {
         const width = 960;
-        const height = 1080;
+        const height = 1040;
         const margin = 48;
         const gap = 20;
         const frameW = (width - margin * 2 - gap) / 2;
@@ -287,15 +287,6 @@ export class DetailView {
         ctx.fillStyle = '#6E6C68';
         ctx.font = '400 16px "IBM Plex Mono", monospace';
         ctx.fillText(window.location.host || 'photocopy', width - margin, 990);
-
-        if (match.portrait_credit) {
-            const { artist, license, url } = match.portrait_credit;
-            const credit = [artist, license, 'cropped'].filter(Boolean).join(' · ');
-            ctx.textAlign = 'left';
-            ctx.font = '400 16px "Hanken Grotesk", "Inter", sans-serif';
-            ctx.fillText(fitPosterText(ctx, credit, width - margin * 2), margin, 1030);
-            ctx.fillText(new URL(url, window.location.origin).href, margin, 1053);
-        }
     }
 
     downloadPoster() {
