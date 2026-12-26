@@ -8,16 +8,17 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    cmake \
+    g++ \
     git \
     libglib2.0-0 \
-    liblapack-dev \
-    libopenblas-dev \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir dlib-bin==20.0.1.post1 && \
+    pip install --no-cache-dir --no-deps face-recognition==1.3.0 && \
+    grep -v -E '^(dlib==|face-recognition==)' requirements.txt > /tmp/req-rest.txt && \
+    MAKEFLAGS="-j1" CMAKE_BUILD_PARALLEL_LEVEL=1 pip install --no-cache-dir -r /tmp/req-rest.txt && \
+    rm -f /tmp/req-rest.txt
 
 COPY . .
 
