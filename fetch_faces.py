@@ -58,94 +58,77 @@ CURATED_HF_CELEB_DATASETS: list[dict[str, Any]] = [
     {
         "dataset": "AI-Solutions-KK/face_recognition_dataset",
         "subpath": "face_recognition_dataset",
-        "per_dir_limit": 28,
-        "total_limit": 2900,
+        "per_dir_limit": 24,
+        "total_limit": 2400,
         "name_from_parent": True,
         "source": "Hugging Face · Celebrity Faces",
     },
     {
         "dataset": "KejuMozarella/CelebrityFacesDataset",
         "subpath": "",
-        "per_dir_limit": 24,
-        "total_limit": 420,
+        "per_dir_limit": 25,
+        "total_limit": 450,
         "name_from_parent": True,
         "source": "Hugging Face · Hollywood Icons",
     },
+    {
+        "dataset": "Rayyyannnn/bollywood_celeb_faces",
+        "subpath": "bollywood_celeb_faces/bollywood_celeb_faces",
+        "per_dir_limit": 8,
+        "total_limit": 850,
+        "name_from_parent": True,
+        "source": "Hugging Face · Bollywood Cinema",
+    },
+    {
+        "dataset": "chitwang/celeb-images",
+        "subpath": "celebrities",
+        "per_dir_limit": 8,
+        "total_limit": 950,
+        "name_from_parent": True,
+        "source": "Hugging Face · Indian Stars",
+    },
 ]
 
-# Country/cohort-scoped Wikidata SPARQL queries for famous named public figures with Commons P18 portraits
+# Consolidated high-yield Wikidata SPARQL queries (respects WDQS 1 req/min rate limit with P21 genders)
 CURATED_WIKIDATA_COHORTS: list[dict[str, Any]] = [
     {
-        "source": "Wikidata · US Film Stars",
-        "limit": 1200,
-        "sparql": """SELECT DISTINCT ?personLabel ?img WHERE {
-  ?person wdt:P31 wd:Q5 ; wdt:P27 wd:Q30 ; wdt:P106 wd:Q10800557 ; wdt:P18 ?img ; wikibase:sitelinks ?sl .
-  FILTER(?sl >= 30) SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
-} LIMIT 1600""",
+        "source": "Wikidata · Indian Stars",
+        "limit": 2600,
+        "sparql": """SELECT ?personLabel ?img ?gender WHERE {
+  VALUES ?occ { wd:Q33999 wd:Q10800557 wd:Q177220 wd:Q12299841 }
+  ?person wdt:P31 wd:Q5 ; wdt:P27 wd:Q668 ; wdt:P106 ?occ ; wdt:P18 ?img ; wikibase:sitelinks ?sl .
+  OPTIONAL { ?person wdt:P21 ?gender . }
+  FILTER(?sl >= 5) SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
+} LIMIT 3000""",
     },
     {
-        "source": "Wikidata · UK Film Stars",
-        "limit": 800,
-        "sparql": """SELECT DISTINCT ?personLabel ?img WHERE {
-  ?person wdt:P31 wd:Q5 ; wdt:P27 wd:Q145 ; wdt:P106 wd:Q10800557 ; wdt:P18 ?img ; wikibase:sitelinks ?sl .
-  FILTER(?sl >= 22) SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
-} LIMIT 1100""",
-    },
-    {
-        "source": "Wikidata · Indian Cinema",
-        "limit": 1200,
-        "sparql": """SELECT DISTINCT ?personLabel ?img WHERE {
-  ?person wdt:P31 wd:Q5 ; wdt:P27 wd:Q668 ; wdt:P106 wd:Q10800557 ; wdt:P18 ?img ; wikibase:sitelinks ?sl .
+        "source": "Wikidata · East Asian & Global Stars",
+        "limit": 2200,
+        "sparql": """SELECT ?personLabel ?img ?gender WHERE {
+  VALUES ?c { wd:Q884 wd:Q17 wd:Q148 wd:Q8646 wd:Q865 wd:Q155 wd:Q96 wd:Q414 wd:Q79 wd:Q1033 wd:Q258 }
+  VALUES ?occ { wd:Q33999 wd:Q10800557 wd:Q177220 wd:Q937857 }
+  ?person wdt:P31 wd:Q5 ; wdt:P27 ?c ; wdt:P106 ?occ ; wdt:P18 ?img ; wikibase:sitelinks ?sl .
+  OPTIONAL { ?person wdt:P21 ?gender . }
   FILTER(?sl >= 10) SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
-} LIMIT 1500""",
-    },
-    {
-        "source": "Wikidata · Global Musicians",
-        "limit": 1100,
-        "sparql": """SELECT DISTINCT ?personLabel ?img WHERE {
-  VALUES ?c { wd:Q30 wd:Q145 wd:Q16 wd:Q408 }
-  ?person wdt:P31 wd:Q5 ; wdt:P27 ?c ; wdt:P106 wd:Q177220 ; wdt:P18 ?img ; wikibase:sitelinks ?sl .
-  FILTER(?sl >= 30) SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
-} LIMIT 1500""",
-    },
-    {
-        "source": "Wikidata · Sports Icons",
-        "limit": 1100,
-        "sparql": """SELECT DISTINCT ?personLabel ?img WHERE {
-  { ?person wdt:P31 wd:Q5 ; wdt:P106 wd:Q937857 ; wdt:P18 ?img ; wikibase:sitelinks ?sl . FILTER(?sl >= 40) }
-  UNION
-  { ?person wdt:P31 wd:Q5 ; wdt:P106 wd:Q12299841 ; wdt:P18 ?img ; wikibase:sitelinks ?sl . FILTER(?sl >= 14) }
-  SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
-} LIMIT 1500""",
-    },
-    {
-        "source": "Wikidata · European Cinema",
-        "limit": 700,
-        "sparql": """SELECT DISTINCT ?personLabel ?img WHERE {
-  VALUES ?c { wd:Q142 wd:Q183 wd:Q38 wd:Q29 }
-  ?person wdt:P31 wd:Q5 ; wdt:P27 ?c ; wdt:P106 wd:Q10800557 ; wdt:P18 ?img ; wikibase:sitelinks ?sl .
-  FILTER(?sl >= 25) SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
-} LIMIT 900""",
-    },
-    {
-        "source": "Wikidata · East Asian Stars",
-        "limit": 750,
-        "sparql": """SELECT DISTINCT ?personLabel ?img WHERE {
-  VALUES ?c { wd:Q884 wd:Q17 wd:Q148 }
-  ?person wdt:P31 wd:Q5 ; wdt:P27 ?c ; wdt:P106 wd:Q33999 ; wdt:P18 ?img ; wikibase:sitelinks ?sl .
-  FILTER(?sl >= 18) SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
-} LIMIT 1000""",
+} LIMIT 2600""",
     },
 ]
 
-# Wikimedia Commons curated Indian actor subcategories (named entries only)
+# Wikimedia Commons curated Indian & East Asian actor/actress subcategories (multi-pose named entries)
 CURATED_WIKIMEDIA_CATEGORIES: list[dict[str, Any]] = [
-    {"category": "Category:Hindi film actresses", "subcats": True, "per_subcat": 2, "limit": 350, "source": "Wikimedia · Indian Cinema"},
-    {"category": "Category:Hindi film actors", "subcats": True, "per_subcat": 2, "limit": 200, "source": "Wikimedia · Indian Cinema"},
-    {"category": "Category:Malayalam film actresses", "subcats": True, "per_subcat": 2, "limit": 220, "source": "Wikimedia · Malayalam Cinema"},
-    {"category": "Category:Malayalam male film actors", "subcats": True, "per_subcat": 2, "limit": 220, "source": "Wikimedia · Malayalam Cinema"},
-    {"category": "Category:Tamil film actresses", "subcats": True, "per_subcat": 2, "limit": 180, "source": "Wikimedia · Tamil Cinema"},
-    {"category": "Category:Tamil male film actors", "subcats": True, "per_subcat": 2, "limit": 180, "source": "Wikimedia · Tamil Cinema"},
+    {"category": "Category:Hindi film actresses", "subcats": True, "per_subcat": 3, "limit": 500, "source": "Wikimedia · Hindi Cinema"},
+    {"category": "Category:Hindi film actors", "subcats": True, "per_subcat": 3, "limit": 350, "source": "Wikimedia · Hindi Cinema"},
+    {"category": "Category:Malayalam film actresses", "subcats": True, "per_subcat": 3, "limit": 350, "source": "Wikimedia · Malayalam Cinema"},
+    {"category": "Category:Malayalam male film actors", "subcats": True, "per_subcat": 3, "limit": 350, "source": "Wikimedia · Malayalam Cinema"},
+    {"category": "Category:Tamil film actresses", "subcats": True, "per_subcat": 3, "limit": 320, "source": "Wikimedia · Tamil Cinema"},
+    {"category": "Category:Tamil male film actors", "subcats": True, "per_subcat": 3, "limit": 320, "source": "Wikimedia · Tamil Cinema"},
+    {"category": "Category:Telugu film actresses", "subcats": True, "per_subcat": 3, "limit": 260, "source": "Wikimedia · Telugu Cinema"},
+    {"category": "Category:Kannada film actresses", "subcats": True, "per_subcat": 3, "limit": 180, "source": "Wikimedia · Kannada Cinema"},
+    {"category": "Category:Kannada male film actors", "subcats": True, "per_subcat": 3, "limit": 180, "source": "Wikimedia · Kannada Cinema"},
+    {"category": "Category:Actors from South Korea", "subcats": True, "per_subcat": 3, "limit": 220, "source": "Wikimedia · East Asian Cinema"},
+    {"category": "Category:Actresses from South Korea", "subcats": True, "per_subcat": 3, "limit": 220, "source": "Wikimedia · East Asian Cinema"},
+    {"category": "Category:Actors from Japan", "subcats": True, "per_subcat": 3, "limit": 200, "source": "Wikimedia · East Asian Cinema"},
+    {"category": "Category:Actresses from Japan", "subcats": True, "per_subcat": 3, "limit": 220, "source": "Wikimedia · East Asian Cinema"},
 ]
 
 
@@ -411,26 +394,33 @@ def list_wikimedia_records(
         except Exception:
             subcats = []
 
+        targets = []
         for sc in subcats:
-            if len(records) >= limit:
-                break
             lower_sc = sc.lower()
             if any(skip in lower_sc for skip in ("by ", "in ", "actors from", "actresses from", "black and white")):
                 continue
             celeb_name = _clean_celebrity_name(sc)
-            if not celeb_name:
-                continue
+            if celeb_name:
+                targets.append((sc, celeb_name))
+
+        def _fetch_sc(item: tuple[str, str]) -> list[tuple[str, str]]:
+            sc_title, cname = item
             try:
-                files = _query_wikimedia_files_in_category(sc, limit=per_subcat)
+                files = _query_wikimedia_files_in_category(sc_title, limit=per_subcat)
             except Exception:
-                continue
-            for url, _title in files:
-                if url not in seen_urls:
-                    seen_urls.add(url)
-                    records.append({"url": url, "name": celeb_name, "source": source_label})
-                    if len(records) >= limit:
-                        break
-            time.sleep(0.08)
+                return []
+            return [(u, cname) for u, _title in files]
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for chunk in pool.map(_fetch_sc, targets):
+                for url, cname in chunk:
+                    if url not in seen_urls:
+                        seen_urls.add(url)
+                        records.append({"url": url, "name": cname, "source": source_label})
+                        if len(records) >= limit:
+                            break
+                if len(records) >= limit:
+                    break
 
     return records[:limit]
 
@@ -567,13 +557,14 @@ def _load_manifest_records(path: str) -> list[dict[str, str]]:
             if isinstance(item, str) and item.startswith(("http://", "https://")):
                 out.append({"url": item, "name": "", "source": ""})
             elif isinstance(item, dict) and str(item.get("url", "")).startswith(("http://", "https://")):
-                out.append(
-                    {
-                        "url": str(item["url"]),
-                        "name": str(item.get("name", "")),
-                        "source": str(item.get("source", "")),
-                    }
-                )
+                rec = {
+                    "url": str(item["url"]),
+                    "name": str(item.get("name", "")),
+                    "source": str(item.get("source", "")),
+                }
+                if item.get("gender") in ("Male", "Female"):
+                    rec["gender"] = str(item["gender"])
+                out.append(rec)
         return out
     except Exception:
         return []
@@ -687,18 +678,36 @@ def list_wikidata_celebrity_records(
     and batch-resolves filenames into 560px Wikimedia thumbnail URLs (50 titles/call).
     """
     url = f"{WIKIDATA_SPARQL_API}?{urllib.parse.urlencode({'query': sparql, 'format': 'json'})}"
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": USER_AGENT,
-            "Accept": "application/sparql-results+json",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=25.0) as resp:
-        bindings = (json.loads(resp.read().decode("utf-8")).get("results") or {}).get("bindings") or []
+    bindings: list[dict[str, Any]] = []
+    for attempt in range(4):
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": USER_AGENT,
+                "Accept": "application/sparql-results+json",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=55.0) as resp:
+                bindings = (json.loads(resp.read().decode("utf-8")).get("results") or {}).get("bindings") or []
+                break
+        except urllib.error.HTTPError as exc:
+            if exc.code in (429, 502, 503, 504) and attempt < 3:
+                retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                wait_s = float(retry_after) if (retry_after and retry_after.isdigit()) else (62.0 if exc.code == 429 else 5.0)
+                print(f"  Wikidata rate-limit/HTTP {exc.code}; waiting {min(wait_s, 65.0):.0f}s before retry...")
+                time.sleep(min(wait_s, 65.0))
+                continue
+            raise
+        except (TimeoutError, urllib.error.URLError, OSError) as exc:
+            if attempt < 3:
+                print(f"  Wikidata transient error ({exc}); retrying in 5s...")
+                time.sleep(5.0)
+                continue
+            raise
 
-    # Keep at most 1 portrait per famous person to maximize unique people coverage
-    title_to_person: dict[str, str] = {}
+    # Keep at most 1 portrait per famous person per SPARQL query, carrying optional Wikidata P21 gender
+    title_to_meta: dict[str, tuple[str, str]] = {}
     seen_people: set[str] = set()
     for row in bindings:
         raw_name = ((row.get("personLabel") or {}).get("value")) or ""
@@ -713,14 +722,16 @@ def list_wikidata_celebrity_records(
         lower_fname = raw_fname.lower()
         if any(bad in lower_fname for bad in WIKI_SKIP_KEYWORDS) or lower_fname.endswith((".svg", ".tif", ".tiff", ".ogv", ".webm")):
             continue
+        gender_uri = ((row.get("gender") or {}).get("value")) or ""
+        p21_gender = "Male" if gender_uri.endswith("Q6581097") else ("Female" if gender_uri.endswith("Q6581072") else "")
         file_title = f"File:{raw_fname}"
-        if file_title not in title_to_person:
-            title_to_person[file_title] = celeb_name
+        if file_title not in title_to_meta:
+            title_to_meta[file_title] = (celeb_name, p21_gender)
             seen_people.add(name_key)
-        if len(title_to_person) >= limit:
+        if len(title_to_meta) >= limit:
             break
 
-    all_titles = list(title_to_person.keys())
+    all_titles = list(title_to_meta.keys())
     records: list[dict[str, str]] = []
     seen_urls: set[str] = set()
 
@@ -754,9 +765,12 @@ def list_wikidata_celebrity_records(
                 continue
             ptitle = str(page.get("title", ""))
             orig_title = norm_map.get(redir_map.get(ptitle, ptitle), redir_map.get(ptitle, ptitle))
-            celeb = title_to_person.get(orig_title) or title_to_person.get(ptitle) or ""
-            if celeb:
-                out.append({"url": thumb_url, "name": celeb, "source": source_label})
+            meta = title_to_meta.get(orig_title) or title_to_meta.get(ptitle)
+            if meta and meta[0]:
+                rec = {"url": thumb_url, "name": meta[0], "source": source_label}
+                if meta[1]:
+                    rec["gender"] = meta[1]
+                out.append(rec)
         return out
 
     batches = [all_titles[i : i + 50] for i in range(0, len(all_titles), 50)]
@@ -802,7 +816,7 @@ def list_lfw_celebrity_records(
     return records
 
 
-def collect_curated_global_records(total_cap: int = 12000) -> list[dict[str, str]]:
+def collect_curated_global_records(total_cap: int = 16000) -> list[dict[str, str]]:
     """Discovers a 100%-labelled global celebrity & public figure portrait pool from HF, Wikidata & Wikimedia."""
     collected: list[dict[str, str]] = []
     seen_urls: set[str] = set()
@@ -875,7 +889,7 @@ def collect_curated_global_records(total_cap: int = 12000) -> list[dict[str, str
             print(f"  Skipped '{qspec['source']}' due to error: {exc}")
 
     if len(collected) < total_cap:
-        lfw_limit = min(3800, total_cap - len(collected))
+        lfw_limit = min(2400, total_cap - len(collected))
         print(f"Scanning Hugging Face 'marcelohaps/lfw' named figures (target={lfw_limit})...")
         try:
             recs = list_lfw_celebrity_records(

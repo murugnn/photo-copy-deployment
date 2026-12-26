@@ -24,7 +24,12 @@ except ImportError:  # pragma: no cover
 import cv2
 import numpy as np
 from PIL import Image, ImageOps
-from tqdm import tqdm
+
+try:
+    from tqdm import tqdm
+except ImportError:  # pragma: no cover
+    def tqdm(iterable=None, **_kwargs):
+        return iterable
 
 from face_utils import (
     ANN_THRESHOLD_COUNT,
@@ -294,7 +299,7 @@ def _refresh_gender_only(filename: str) -> tuple[str, float]:
 
 def _atomic_save_npz(path: str, **arrays) -> None:
     tmp_path = f"{path}.tmp.{os.getpid()}.npz"
-    np.savez(tmp_path, **arrays)
+    np.savez_compressed(tmp_path, **arrays)
     os.replace(tmp_path, path)
 
 
@@ -388,26 +393,30 @@ def optimize_local_storage(
     return optimized, bytes_saved
 
 
-def _load_manifest_metadata(remote_manifest: str | None) -> dict[str, tuple[str, str]]:
-    """Loads URL -> (display_name, source) mappings from either plain URL lists or dict records."""
+def _load_manifest_metadata(remote_manifest: str | None) -> tuple[dict[str, tuple[str, str]], dict[str, str]]:
+    """Loads URL -> (display_name, source) and optional verified gender mappings."""
     meta: dict[str, tuple[str, str]] = {}
+    meta_genders: dict[str, str] = {}
     if not remote_manifest or not os.path.exists(remote_manifest):
-        return meta
+        return meta, meta_genders
     with open(remote_manifest, "r", encoding="utf-8") as fh:
         raw_items = json.load(fh)
     for item in raw_items:
         if isinstance(item, str):
             url = item.strip()
-            name, source = "", ""
+            name, source, gender = "", "", ""
         elif isinstance(item, dict):
             url = str(item.get("url", "")).strip()
             name = str(item.get("name", "")).strip()
             source = str(item.get("source", "")).strip()
+            gender = str(item.get("gender", "")).strip()
         else:
             continue
         if url.startswith(("http://", "https://")):
             meta[url] = (name, source)
-    return meta
+            if gender in ("Male", "Female"):
+                meta_genders[url] = gender
+    return meta, meta_genders
 
 
 def build_index(
@@ -440,7 +449,7 @@ def build_index(
             if os.path.isfile(os.path.join(db_folder, f))
             and f.lower().endswith(SUPPORTED_IMAGE_EXTENSIONS)
         }
-    manifest_meta = _load_manifest_metadata(remote_manifest)
+    manifest_meta, manifest_genders = _load_manifest_metadata(remote_manifest)
     bundled = load_bundled_portraits()
     if include_bundled:
         manifest_meta.update({url: (record["name"], record["source"]) for url, record in bundled.items()})
@@ -605,10 +614,22 @@ def build_index(
     else:
         emb_probs = [None] * len(ordered_files)
 
-    genders = [
-        _consensus_gender_label(float(pv), None if pe is None else float(pe))
-        for pv, pe in zip(vis_probs, emb_probs)
-    ]
+    genders = []
+    for f, pv, pe in zip(ordered_files, vis_probs, emb_probs):
+        g = _consensus_gender_label(float(pv), None if pe is None else float(pe))
+        if g == "Unknown":
+            mg = manifest_genders.get(f)
+            if mg == "Male" and float(pv) >= 0.30:
+                g = "Male"
+            elif mg == "Female" and float(pv) <= 0.70:
+                g = "Female"
+            elif mg is None and pe is not None:
+                # Rescues high-confidence non-contradictory labels left ambiguous by Caffe/borderline cuts
+                if float(pv) >= 0.70 and float(pe) >= 0.55:
+                    g = "Male"
+                elif float(pv) <= 0.30 and float(pe) <= 0.45:
+                    g = "Female"
+        genders.append(g)
 
     male_c = sum(1 for g in genders if g == "Male")
     female_c = sum(1 for g in genders if g == "Female")
@@ -624,8 +645,8 @@ def build_index(
         filenames=np.asarray(ordered_files),
         display_names=np.asarray(ordered_names),
         sources=np.asarray(ordered_sources),
-        dlib_encodings=dl_mat,
-        sface_encodings=sf_mat,
+        dlib_encodings=dl_mat.astype(np.float16),
+        sface_encodings=sf_mat.astype(np.float16),
         genders=np.asarray(genders),
         vis_male_probs=vis_probs,
         quality_scores=qualities,
@@ -638,11 +659,13 @@ def build_index(
     )
 
     if save_verified_manifest:
-        verified_records = [
-            {"url": f, "name": n, "source": s}
-            for f, n, s in zip(ordered_files, ordered_names, ordered_sources)
-            if f.startswith(("http://", "https://"))
-        ]
+        verified_records = []
+        for f, n, s in zip(ordered_files, ordered_names, ordered_sources):
+            if f.startswith(("http://", "https://")):
+                rec = {"url": f, "name": n, "source": s}
+                if f in manifest_genders:
+                    rec["gender"] = manifest_genders[f]
+                verified_records.append(rec)
         with open(save_verified_manifest, "w", encoding="utf-8") as fh:
             json.dump(verified_records, fh, indent=2)
         print(f"Saved {len(verified_records)} deduplicated remote records to '{save_verified_manifest}'.")

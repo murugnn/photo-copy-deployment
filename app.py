@@ -69,6 +69,9 @@ INDIAN_GALLERY_GROUPS = {
     "Wikimedia · Telugu Cinema": "Telugu",
     "Wikimedia · Indian Music": "Music",
     "Wikidata · Indian Cinema": "Indian Cinema",
+    "Wikidata · Indian Stars": "Indian Cinema",
+    "Hugging Face · Indian Stars": "Hindi",
+    "Hugging Face · Bollywood Cinema": "Hindi",
 }
 
 _NON_PORTRAIT_KEYWORDS = ("painting", "sketch", "caricature", "statue", "poster", "logo")
@@ -382,7 +385,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         global_list: list[int] = []
         g_buckets = [hf_celeb, bundled_list, hf_hollywood, other_named]
         g_cursors = [0, 0, 0, 0]
-        g_weights = [3, 1, 2, 1]
+        g_weights = [2, 1, 2, 2]
         while any(g_cursors[b] < len(g_buckets[b]) for b in range(len(g_buckets))):
             for b, w in enumerate(g_weights):
                 for _ in range(w):

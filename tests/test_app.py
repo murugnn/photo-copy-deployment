@@ -1069,5 +1069,77 @@ def test_human_only_face_validation_rejects_animals_and_non_humans(tmp_path):
     assert "human face" in payload["error"].lower()
 
 
+def test_doppelganger_calibration_low_ram_neutral_and_p21_genders(tmp_path):
+    import json
+    import create_db
+    import fetch_faces
+    from face_utils import fit_embedding_gender_probe
+
+    # Calibrated percentage scales sensibly across genuine lookalike similarity range
+    assert cosine_to_percent(0.42) >= 80
+    assert cosine_to_percent(0.55) > cosine_to_percent(0.42) > cosine_to_percent(0.25)
+    assert cosine_to_percent(0.60, cross_gender=True) > cosine_to_percent(0.42, cross_gender=True)
+
+    # Zero-matrix neutral projection matches explicit neutral projection cleanly
+    rng = np.random.default_rng(7)
+    m_vecs = rng.normal(0.0, 0.08, (15, 256)).astype(np.float32)
+    m_vecs[:, 0] += 1.0
+    m_vecs /= np.linalg.norm(m_vecs, axis=1, keepdims=True)
+    f_vecs = rng.normal(0.0, 0.08, (15, 256)).astype(np.float32)
+    f_vecs[:, 0] -= 1.0
+    f_vecs /= np.linalg.norm(f_vecs, axis=1, keepdims=True)
+    mat = np.vstack([m_vecs, f_vecs])
+    w, bias = fit_embedding_gender_probe(mat, np.concatenate([np.full(15, 0.99), np.full(15, 0.01)]))
+    idx = FaceIndex(
+        filenames=[f"p{i}.jpg" for i in range(30)],
+        fused_encodings=mat,
+        genders=["Male"] * 15 + ["Female"] * 15,
+        gender_weights=w,
+        gender_bias=bias,
+    )
+    assert not hasattr(idx, "neutral_encodings")
+    sims, _ = idx._query_similarities(m_vecs[0], neutral=True)
+    g_u = w / np.linalg.norm(w)
+    explicit_mat = mat - (mat @ g_u)[:, None] * g_u[None, :]
+    explicit_mat /= np.linalg.norm(explicit_mat, axis=1, keepdims=True)
+    q_n = m_vecs[0] - float(m_vecs[0] @ g_u) * g_u
+    q_n /= np.linalg.norm(q_n)
+    np.testing.assert_allclose(sims, explicit_mat @ q_n, atol=1e-5)
+
+    # Wikidata P21 gender parsing & create_db metadata fallback rescue
+    sparql_json = {
+        "results": {
+            "bindings": [
+                {
+                    "personLabel": {"value": "Deepika Padukone"},
+                    "img": {"value": "http://commons.wikimedia.org/wiki/Special:FilePath/Deepika.jpg"},
+                    "gender": {"value": "http://www.wikidata.org/entity/Q6581072"},
+                },
+            ]
+        }
+    }
+    commons_batch = {
+        "query": {
+            "pages": {
+                "1": {
+                    "title": "File:Deepika.jpg",
+                    "imageinfo": [{"mime": "image/jpeg", "thumburl": "https://cdn.example.org/d.jpg"}],
+                }
+            }
+        }
+    }
+    with patch("urllib.request.urlopen") as mock_open, patch(
+        "fetch_faces._http_get_json", return_value=commons_batch
+    ):
+        mock_open.return_value.__enter__.return_value.read.return_value = json.dumps(sparql_json).encode("utf-8")
+        wd = fetch_faces.list_wikidata_celebrity_records("SELECT *", source_label="Wikidata", limit=5)
+    assert wd == [{"url": "https://cdn.example.org/d.jpg", "name": "Deepika Padukone", "source": "Wikidata", "gender": "Female"}]
+
+    manifest = tmp_path / "m.json"
+    manifest.write_text(json.dumps(wd), encoding="utf-8")
+    meta, genders_map = create_db._load_manifest_metadata(str(manifest))
+    assert genders_map == {"https://cdn.example.org/d.jpg": "Female"}
+
+
 
 

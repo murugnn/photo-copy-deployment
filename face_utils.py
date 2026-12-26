@@ -58,7 +58,7 @@ DEFAULT_MAX_IMAGE_DIM = 1280
 MAX_IMAGE_PIXELS = 36_000_000
 DEFAULT_W_DLIB = 0.60
 DEFAULT_W_SFACE = 0.40
-STANDARD_SFACE_WEIGHT = 0.56
+STANDARD_SFACE_WEIGHT = 0.60
 ANN_THRESHOLD_COUNT = 25000
 
 
@@ -80,7 +80,7 @@ def _l2_normalize(arr: np.ndarray, axis: int = -1) -> np.ndarray:
 def cosine_to_percent(sim: float, cross_gender: bool = False) -> int:
     """
     Maps a mean-centered Dual-Engine cosine similarity in [-1, 1]
-    to an illustrative resemblance score in [15, 100].
+    to a calibrated doppelgänger resemblance estimate in [15, 100].
     """
     if sim >= 0.95:
         return 100
@@ -88,8 +88,10 @@ def cosine_to_percent(sim: float, cross_gender: bool = False) -> int:
     if sim <= 0.0:
         return int(max(15, round(floor + sim * 25.0)))
     cap = 0.85 if cross_gender else 0.95
-    norm = min(1.0, sim / cap)
-    pct = floor + (99.0 - floor) * (norm ** 0.56)
+    knee = 0.21 if cross_gender else 0.24
+    clamped = min(cap, float(sim))
+    norm = (clamped / (clamped + knee)) / (cap / (cap + knee))
+    pct = floor + (99.0 - floor) * norm
     return int(round(min(99.0, max(15.0, pct))))
 
 
@@ -1215,17 +1217,17 @@ class FaceIndex:
         self.hnsw_index = hnsw_index
         self._lock = threading.Lock()
 
-        # Precompute gender-neutralized embeddings for structural cross-gender matching
+        # Precompute 1D gender-neutralized inverse norms (~32KB vs full 256-D copy)
         if gender_weights is not None and len(self.encodings) > 0:
             g_unit = _l2_normalize(np.asarray(gender_weights, dtype=np.float32))
             self._gender_unit: np.ndarray | None = g_unit
-            proj = (self.encodings @ g_unit)[:, None] * g_unit[None, :]
-            self.neutral_encodings: np.ndarray = np.ascontiguousarray(
-                _l2_normalize(self.encodings - proj), dtype=np.float32
-            )
+            dots = self.encodings @ g_unit
+            self._neutral_inv_norms: np.ndarray | None = (
+                1.0 / np.maximum(np.sqrt(np.maximum(1.0 - dots * dots, 1e-12)), 1e-6)
+            ).astype(np.float32)
         else:
             self._gender_unit = None
-            self.neutral_encodings = self.encodings
+            self._neutral_inv_norms = None
 
     def __len__(self) -> int:
         return len(self.filenames)
@@ -1564,9 +1566,9 @@ class FaceIndex:
             if not neutral and sface_weight is not None:
                 return (1.0 - sface_weight) * dlib_sims + sface_weight * sface_sims, False
 
-        if neutral and self._gender_unit is not None:
+        if neutral and self._gender_unit is not None and self._neutral_inv_norms is not None:
             q_neutral = _l2_normalize(q - float(np.dot(q, self._gender_unit)) * self._gender_unit)
-            return np.einsum("ij,j->i", self.neutral_encodings, q_neutral), False
+            return np.einsum("ij,j->i", self.encodings, q_neutral) * self._neutral_inv_norms, False
         return np.einsum("ij,j->i", self.encodings, q), False
 
     def best_matches(
