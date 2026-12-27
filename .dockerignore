@@ -25,6 +25,7 @@ pyproject.toml
 # Offline indexing/scraping scripts, dev files & local fallback folders
 db.py
 create_db.py
+calibrate_scores.py
 fetch_faces.py
 requirements-dev.txt
 remote_candidates.json

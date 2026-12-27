@@ -152,11 +152,12 @@ export class DetailView {
     renderScoreModalContent(match) {
         const score = getMatchScore(match);
         const pctLabel = formatMatchScore(score);
+        const bd = match.score_breakdown;
+        const calibrated = bd?.score_scale === 'gallery_reference';
         document.getElementById('scoreInfoLiveNote').textContent = score !== null
-            ? `${pctLabel} normalized facial similarity.`
+            ? `${pctLabel} facial resemblance score.`
             : (match.reason_summary || 'Resemblance breakdown.');
 
-        const bd = match.score_breakdown;
         const formulaEl = document.getElementById('scoreFormulaNote');
         if (formulaEl) {
             if (bd && Number.isFinite(bd.combined_cosine)) {
@@ -165,7 +166,10 @@ export class DetailView {
                     Number.isFinite(bd.geometry_weight) && `Geometry ${bd.geometry_weight * 100}% × ${bd.geometry_cosine.toFixed(5)}`,
                     Number.isFinite(bd.appearance_weight) && `Appearance ${bd.appearance_weight * 100}% × ${bd.appearance_cosine.toFixed(5)}`,
                 ].filter(Boolean);
-                formulaEl.textContent = `${inputs.join(' + ') || bd.formula}\nNormalized score · (${combined} + 1) × 50`;
+                const scaleNote = calibrated
+                    ? `Cosine ${combined} · Compared with shortlisted matches in this mode.`
+                    : `Normalized score · (${combined} + 1) × 50`;
+                formulaEl.textContent = `${inputs.join(' + ') || bd.formula}\n${scaleNote}`;
                 formulaEl.hidden = false;
             } else {
                 formulaEl.textContent = '';

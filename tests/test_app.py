@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
+import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -15,6 +17,7 @@ from face_utils import (
     FaceIndex,
     FacePipeline,
     GenderClassifier,
+    _load_score_calibration,
     cosine_to_percent,
     deduplicate_vectors,
     detect_gender,
@@ -74,6 +77,56 @@ def test_cosine_to_percent_normalizes_the_full_cosine_range():
     assert cosine_to_percent(0.9997) == 99.9
     assert cosine_to_percent(1.0) == 100
     assert cosine_to_percent(1.000001) == 100
+
+
+def test_gallery_score_references_are_monotonic_and_bound_to_the_archive(tmp_path):
+    index_path = tmp_path / "test_index.npz"
+    index_path.write_bytes(b"index")
+    manifest_path = tmp_path / "remote_faces.json"
+    manifest_path.write_text("[]")
+    profile_file = tmp_path / "score_calibration.json"
+    knots = [[-1.0, 0], [0.31, 60], [0.37, 74], [0.45, 86], [1.0, 100]]
+    payload = {
+        "version": 1,
+        "standard_sface_weight": 0.60,
+        "index_sha256": hashlib.sha256(index_path.read_bytes()).hexdigest(),
+        "manifest_sha256": hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
+        "profiles": {"standard": {"knots": knots}},
+    }
+    profile_file.write_text(json.dumps(payload))
+    curve = _load_score_calibration(index_path, manifest_path)["standard"]
+    assert cosine_to_percent(0.37, curve) == 74
+    assert cosine_to_percent(0.41, curve) == 80
+    assert cosine_to_percent(0.30, curve) < 60
+    assert cosine_to_percent(0.9997, curve) == 99.9
+    ticks = [cosine_to_percent(v, curve) for v in np.linspace(-1.0, 1.0, 201)]
+    assert ticks == sorted(ticks)
+    manifest_path.write_text("[{}]")
+    assert not _load_score_calibration(index_path, manifest_path)
+
+
+def test_score_breakdown_uses_the_calibration_for_mode_and_feature_path():
+    def knots(typical):
+        return np.array([[-1.0, 0], [typical, 74], [1.0, 100]])
+
+    query = _unit_vec(105, dim=256)
+    index = FaceIndex(
+        filenames=["portrait.jpg"],
+        fused_encodings=np.array([query]),
+        gender_weights=_unit_vec(107, dim=256),
+        score_calibration={
+            "standard": knots(0.37), "cross_gender": knots(0.34), "geometry_cross_gender": knots(0.52),
+        },
+    )
+    normal = index.score_breakdown(query, "portrait.jpg", 0.37, False)
+    cross = index.score_breakdown(query, "portrait.jpg", 0.34, True)
+    query[128:] = 0
+    partial = index.score_breakdown(query, "portrait.jpg", 0.52, True)
+    assert all(
+        result["score_scale"] == "gallery_reference" and result["display_percent"] == 74
+        for result in (normal, cross, partial)
+    )
+    assert partial["formula"] == "Cosine of facial geometry"
 
 
 def test_detect_gender_clamps_bounds_and_handles_missing_net():

@@ -38,7 +38,7 @@ Defaults load the shipped Dual-Engine index (`face_index.npz`) and ONNX models w
 1. Browsers downsize large uploads up to an `800px` long edge cleanly in memory; the server decodes EXIF orientation and bounds compressed and uncompressed dimensions.
 2. YuNet detects the primary face and keeps its coordinates aligned through flip, tilt, and lighting adjustments. Standard search weights aligned SFace cosine at 60% and dlib cosine at 40%. A usable single model can complete the search when the other branch fails.
 3. The ranker automatically selects one collection and returns up to `10` different people. For ambiguous photos, it tries a second crop and checks nearby indexed portraits before asking for a clearer upload. Portraits with conflicting collection labels are excluded from matching. Search uses indexed portraits without waiting on image hosts.
-4. The displayed similarity score maps the cosine range from −1 to +1 onto 0–100 using `(cosine + 1) × 50`. A cosine of 0.42 displays as 71%. The cosine still determines rank. When both portraits have measured landmarks, each feature's separate percentage averages the overlap of their corresponding ratios.
+4. The shown resemblance score compares the ranking cosine with gallery reference curves for the match mode and feature model. **74%** is the median shortlisted comparison and **86%** is the shortlist's 90th percentile in the reference set. Each curve uses 512 named query portraits, samples both collections, and excludes each query person's own photos. The cosine determines ranking. Feature percentages independently compare measured facial proportions.
 5. User photos are processed purely in memory and never saved to disk. Comparison posters are rendered on demand in the browser.
 
 ## Rebuild or expand the portrait archive
@@ -48,7 +48,10 @@ The Indian collection bundles 337 licensed portraits from Hindi, Tamil, Telugu, 
 ```sh
 pip install -r requirements-dev.txt
 python create_db.py --remote-only --remote-manifest remote_faces.json --include-bundled --dedup-threshold 0.94
+python calibrate_scores.py
 ```
+
+The score calibration is tied to the indexed portraits and source labels. An older or custom archive can use the linear cosine scale until its reference curves are generated.
 
 ## Validate
 

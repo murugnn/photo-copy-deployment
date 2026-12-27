@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -103,11 +104,50 @@ def _l2_normalize(arr: np.ndarray, axis: int = -1) -> np.ndarray:
     return arr / np.maximum(norm, 1e-9)
 
 
-def cosine_to_percent(sim: float) -> float:
-    """Map cosine's full [-1, 1] range to a display score from 0 to 100."""
+def _load_score_calibration(
+    index_path: str | os.PathLike[str], manifest_path: str | os.PathLike[str] | None
+) -> dict[str, np.ndarray]:
+    """Use reference curves only with the index and label manifest they describe."""
+    if manifest_path is None:
+        return {}
+    index_file = Path(index_path)
+    try:
+        payload = json.loads(index_file.with_name("score_calibration.json").read_text(encoding="utf-8"))
+        if (
+            payload["version"] != 1
+            or payload["standard_sface_weight"] != STANDARD_SFACE_WEIGHT
+            or payload["index_sha256"] != hashlib.sha256(index_file.read_bytes()).hexdigest()
+            or payload["manifest_sha256"] != hashlib.sha256(Path(manifest_path).read_bytes()).hexdigest()
+        ):
+            logger.info("The score reference curves do not match this archive.")
+            return {}
+        curves = {}
+        for mode, profile in payload["profiles"].items():
+            knots = np.asarray(profile["knots"], dtype=np.float64)
+            if (
+                knots.ndim != 2 or knots.shape[1] != 2 or len(knots) < 2
+                or not np.isfinite(knots).all()
+                or not np.all(np.diff(knots, axis=0) > 0)
+                or not np.array_equal(knots[[0, -1]], [[-1.0, 0], [1.0, 100]])
+            ):
+                raise ValueError(f"Invalid score reference points for {mode}.")
+            curves[mode] = knots
+        return curves
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        logger.warning("Could not load score reference curves: %s", exc)
+        return {}
+
+
+def cosine_to_percent(sim: float, knots: np.ndarray | None = None) -> float:
+    """Convert a ranking cosine to a display score, with optional gallery calibration."""
+    if not math.isfinite(sim):
+        return 0.0
     if sim >= 1.0 - 1e-6:
         return 100.0
-    return min(99.9, round((1.0 + max(-1.0, sim)) * 50.0, 1))
+    value = float(np.interp(sim, knots[:, 0], knots[:, 1])) if knots is not None else (1.0 + max(-1.0, sim)) * 50.0
+    return min(99.9, round(value, 1))
 
 
 def load_image_rgb(
@@ -1201,6 +1241,7 @@ class FaceIndex:
         display_names: Sequence[str] | None = None,
         sources: Sequence[str] | None = None,
         source_genders: dict[str, str] | None = None,
+        score_calibration: dict[str, np.ndarray] | None = None,
     ) -> None:
         if len(filenames) != len(fused_encodings):
             raise ValueError("filenames and fused_encodings length mismatch")
@@ -1250,6 +1291,7 @@ class FaceIndex:
         self.gender_weights = gender_weights
         self.gender_bias = float(gender_bias)
         self.engine_mode = engine_mode
+        self.score_calibration = score_calibration if score_calibration is not None else {}
         self.hnsw_index = hnsw_index
         self._lock = threading.Lock()
 
@@ -1498,6 +1540,9 @@ class FaceIndex:
             display_names=display_names,
             sources=sources,
             source_genders=load_manifest_metadata(manifest_path)[1],
+            score_calibration=(
+                _load_score_calibration(index_path, manifest_path) if len(keep) == original_count else None
+            ),
         )
         logger.info(
             "Loaded %s face index: %d embeddings (%d high-confidence genders, ann=%s).",
@@ -1722,13 +1767,17 @@ class FaceIndex:
     ) -> dict[str, float | str]:
         """Describe the cosine used by the ranker for this result."""
         branches = self.branch_similarities(query_vec, filename)
+        mode = "cross_gender" if cross_gender else "standard"
+        profile = None
         details: dict[str, float | str] = {
             "combined_cosine": cosine,
-            "mode": "cross_gender" if cross_gender else "standard",
+            "mode": mode,
         }
         if cross_gender and self._gender_unit is not None and len(branches) != 1:
             details["formula"] = "Cosine of projected facial embeddings"
+            profile = mode
         elif len(branches) == 2 and not cross_gender:
+            profile = mode
             details.update(branches)
             details.update(
                 formula="Weighted cosine of facial geometry and appearance",
@@ -1738,9 +1787,13 @@ class FaceIndex:
         elif len(branches) == 2:
             details["formula"] = "Cosine of combined facial embeddings"
         else:
-            details["formula"] = (
-                "Cosine of facial appearance" if "appearance_cosine" in branches else "Cosine of facial geometry"
-            )
+            feature = "appearance" if "appearance_cosine" in branches else "geometry"
+            details["formula"] = f"Cosine of facial {feature}"
+            if branches:
+                profile = f"{feature}_{mode}"
+        knots = self.score_calibration.get(profile) if profile else None
+        details["score_scale"] = "gallery_reference" if knots is not None else "linear_cosine"
+        details["display_percent"] = cosine_to_percent(cosine, knots)
         return details
 
     def cross_gender_matches(

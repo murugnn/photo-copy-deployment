@@ -34,7 +34,6 @@ from face_utils import (
     FaceIndex,
     FacePipeline,
     GenderClassifier,
-    cosine_to_percent,
     crop_portrait,
     detect_gender,
     extract_landmark_profile,
@@ -725,7 +724,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
         top_matches = []
         for rank_idx, (score_val, fname) in enumerate(matches, start=1):
-            pct = cosine_to_percent(score_val)
+            score_breakdown = idx.score_breakdown(query_vec, fname, score_val, cross_gender_applied)
+            pct = float(score_breakdown["display_percent"])
             entry_idx, display_name, source_name = idx.get_metadata(fname)
             entry_version = _portrait_version(fname)
             original_url = None
@@ -748,8 +748,6 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 cand_profile=cand_profiles.get(fname),
                 extract_diag=extract_diag,
             )
-            score_breakdown = idx.score_breakdown(query_vec, fname, score_val, cross_gender_applied)
-
             top_matches.append(
                 {
                     "entry_id": entry_idx,
