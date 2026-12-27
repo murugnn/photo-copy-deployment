@@ -104,10 +104,10 @@ def _l2_normalize(arr: np.ndarray, axis: int = -1) -> np.ndarray:
 
 
 def cosine_to_percent(sim: float) -> float:
-    """Display positive cosine on a 0–100 scale using one decimal place."""
+    """Map cosine's full [-1, 1] range to a display score from 0 to 100."""
     if sim >= 1.0 - 1e-6:
         return 100.0
-    return min(99.9, round(max(0.0, sim) * 100.0, 1))
+    return min(99.9, round((1.0 + max(-1.0, sim)) * 50.0, 1))
 
 
 def load_image_rgb(

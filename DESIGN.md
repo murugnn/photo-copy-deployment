@@ -47,4 +47,4 @@ The viewfinder fills the phone screen and adapts to landscape. Safe-area padding
 
 After photo selection, the primary action sits below the match mode. The results control switches modes using the same portrait. If the app needs a clearer photo, the original preview stays visible and focus moves to Replace photo.
 
-The score sheet leads with the overall similarity, then shows its cosine and the inputs used by that match mode. Feature rows report the overlap of measured facial proportions when both portraits have landmarks.
+The score sheet leads with the normalized similarity, then shows how the cosine and the inputs used by that match mode produce the displayed score. Feature rows report the overlap of measured facial proportions when both portraits have landmarks.

@@ -9,7 +9,7 @@ import {
 import { RibbonStage } from './ribbonStage.js';
 import { UploadController } from './uploadController.js?v=10';
 import { SpiralScene } from './spiral/SpiralScene.js';
-import { DetailView } from './detailView.js?v=11';
+import { DetailView } from './detailView.js?v=12';
 
 class PhotoCopyApp {
     constructor() {

@@ -63,13 +63,17 @@ def test_load_image_rgb_handles_rgba_png():
     assert arr.shape == (64, 64, 3)
 
 
-def test_cosine_to_percent_displays_the_measured_score():
-    assert cosine_to_percent(1.0) == 100
+def test_cosine_to_percent_normalizes_the_full_cosine_range():
+    assert cosine_to_percent(-1.000001) == 0
+    assert cosine_to_percent(-1.0) == 0
+    assert cosine_to_percent(-0.5) == 25
+    assert cosine_to_percent(0.0) == 50
+    assert cosine_to_percent(0.20) == 60
+    assert cosine_to_percent(0.4216) == 71.1
+    assert cosine_to_percent(0.98) == 99
     assert cosine_to_percent(0.9997) == 99.9
-    assert cosine_to_percent(0.98) == 98
-    assert cosine_to_percent(0.4216) == 42.2
-    assert cosine_to_percent(0.80) > cosine_to_percent(0.50) > cosine_to_percent(0.20) > cosine_to_percent(0.0)
-    assert cosine_to_percent(-0.5) == 0
+    assert cosine_to_percent(1.0) == 100
+    assert cosine_to_percent(1.000001) == 100
 
 
 def test_detect_gender_clamps_bounds_and_handles_missing_net():
@@ -1176,7 +1180,7 @@ def test_doppelganger_calibration_low_ram_neutral_and_p21_genders(tmp_path):
     import fetch_faces
     from face_utils import fit_embedding_gender_probe
 
-    assert cosine_to_percent(0.42) == 42
+    assert cosine_to_percent(0.42) == 71
     assert cosine_to_percent(0.55) > cosine_to_percent(0.42) > cosine_to_percent(0.25)
 
     # Zero-matrix neutral projection matches explicit neutral projection cleanly

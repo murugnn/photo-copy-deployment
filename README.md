@@ -38,7 +38,7 @@ Defaults load the shipped Dual-Engine index (`face_index.npz`) and ONNX models w
 1. Browsers downsize large uploads up to an `800px` long edge cleanly in memory; the server decodes EXIF orientation and bounds compressed and uncompressed dimensions.
 2. YuNet detects the primary face and keeps its coordinates aligned through flip, tilt, and lighting adjustments. Standard search weights aligned SFace cosine at 60% and dlib cosine at 40%. A usable single model can complete the search when the other branch fails.
 3. The ranker automatically selects one collection and returns up to `10` different people. For ambiguous photos, it tries a second crop and checks nearby indexed portraits before asking for a clearer upload. Portraits with conflicting collection labels are excluded from matching. Search uses indexed portraits without waiting on image hosts.
-4. The displayed score is the ranking cosine multiplied by 100, with negative values shown as 0%. A cosine of 0.42 displays as 42%. When both portraits have measured landmarks, each feature's separate percentage averages the overlap of their corresponding ratios.
+4. The displayed similarity score maps the cosine range from −1 to +1 onto 0–100 using `(cosine + 1) × 50`. A cosine of 0.42 displays as 71%. The cosine still determines rank. When both portraits have measured landmarks, each feature's separate percentage averages the overlap of their corresponding ratios.
 5. User photos are processed purely in memory and never saved to disk. Comparison posters are rendered on demand in the browser.
 
 ## Rebuild or expand the portrait archive

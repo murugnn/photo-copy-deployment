@@ -153,7 +153,7 @@ export class DetailView {
         const score = getMatchScore(match);
         const pctLabel = formatMatchScore(score);
         document.getElementById('scoreInfoLiveNote').textContent = score !== null
-            ? `${pctLabel} overall facial similarity.`
+            ? `${pctLabel} normalized facial similarity.`
             : (match.reason_summary || 'Resemblance breakdown.');
 
         const bd = match.score_breakdown;
@@ -165,7 +165,7 @@ export class DetailView {
                     Number.isFinite(bd.geometry_weight) && `Geometry ${bd.geometry_weight * 100}% × ${bd.geometry_cosine.toFixed(5)}`,
                     Number.isFinite(bd.appearance_weight) && `Appearance ${bd.appearance_weight * 100}% × ${bd.appearance_cosine.toFixed(5)}`,
                 ].filter(Boolean);
-                formulaEl.textContent = `${inputs.join(' + ') || bd.formula}\nCosine ${combined} × 100 · 0% minimum`;
+                formulaEl.textContent = `${inputs.join(' + ') || bd.formula}\nNormalized score · (${combined} + 1) × 50`;
                 formulaEl.hidden = false;
             } else {
                 formulaEl.textContent = '';
