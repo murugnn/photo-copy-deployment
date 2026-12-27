@@ -29,11 +29,11 @@
     <link rel="icon" href="{{ url_for('static', filename='studio/mark.svg', v=4) }}" type="image/svg+xml">
     <link rel="preload" href="{{ url_for('static', filename='fonts/hanken-grotesk-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css', v=6) }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css', v=13) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css', v=14) }}">
     <script src="{{ url_for('static', filename='vendor/gsap/gsap.min.js') }}" defer></script>
     <script src="{{ url_for('static', filename='vendor/gsap/Observer.min.js') }}" defer></script>
     <script id="initialGalleryData" type="application/json">{{ initial_gallery | tojson }}</script>
-    <script type="module" src="{{ url_for('static', filename='js/app.js', v=13) }}"></script>
+    <script type="module" src="{{ url_for('static', filename='js/app.js', v=14) }}"></script>
 </head>
 <body>
     <a class="skip-link" href="#studioStage">Skip to portrait finder</a>

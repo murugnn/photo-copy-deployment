@@ -11,13 +11,14 @@ export function formatMatchScore(score) {
     return Number.isInteger(score) ? `${score}%` : `${Number(score).toFixed(1)}%`;
 }
 
-export async function requestMatchLandmarks({ entryId, matchPercent, rank, userProfile, signal } = {}) {
+export async function requestMatchLandmarks({ entryId, entryVersion, matchPercent, rank, userProfile, signal } = {}) {
     if (!Number.isInteger(entryId) || !userProfile) return null;
     const response = await fetch('/match-landmarks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
             entry_id: entryId,
+            entry_version: entryVersion,
             match_percent: matchPercent,
             rank,
             user_profile: userProfile,

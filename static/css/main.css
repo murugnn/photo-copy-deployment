@@ -1247,6 +1247,7 @@ button:active:enabled { transform: scale(0.985); }
     font-size: 0.76rem;
     line-height: 1.45;
     color: var(--text-secondary);
+    white-space: pre-line;
 }
 
 .camera-dialog {

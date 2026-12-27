@@ -5,11 +5,11 @@ import {
     getPortraitSources,
     preparePortraitBlob,
     requestCelebrityMatches,
-} from './api.js?v=12';
+} from './api.js?v=13';
 import { RibbonStage } from './ribbonStage.js';
 import { UploadController } from './uploadController.js?v=10';
 import { SpiralScene } from './spiral/SpiralScene.js';
-import { DetailView } from './detailView.js?v=10';
+import { DetailView } from './detailView.js?v=11';
 
 class PhotoCopyApp {
     constructor() {

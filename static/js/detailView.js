@@ -6,7 +6,7 @@ import {
     getWebGLSafeSources,
     loadImageElement,
     requestMatchLandmarks,
-} from './api.js?v=10';
+} from './api.js?v=13';
 
 function fitPosterText(ctx, text, maxW) {
     if (ctx.measureText(text).width <= maxW) return text;
@@ -153,17 +153,19 @@ export class DetailView {
         const score = getMatchScore(match);
         const pctLabel = formatMatchScore(score);
         document.getElementById('scoreInfoLiveNote').textContent = score !== null
-            ? `${pctLabel} calculated visual resemblance. ${match.reason_summary || ''}`.trim()
+            ? `${pctLabel} overall facial similarity.`
             : (match.reason_summary || 'Resemblance breakdown.');
 
         const bd = match.score_breakdown;
         const formulaEl = document.getElementById('scoreFormulaNote');
         if (formulaEl) {
             if (bd && Number.isFinite(bd.combined_cosine)) {
-                const parts = [`Cosine ${bd.combined_cosine >= 0 ? '+' : ''}${Number(bd.combined_cosine).toFixed(4)}`];
-                if (Number.isFinite(bd.geometry_percent)) parts.push(`Structure ${formatMatchScore(bd.geometry_percent)}`);
-                if (Number.isFinite(bd.appearance_percent)) parts.push(`Appearance ${formatMatchScore(bd.appearance_percent)}`);
-                formulaEl.textContent = `${bd.formula ? `${bd.formula} · ` : ''}${parts.join(' · ')}`;
+                const combined = bd.combined_cosine.toFixed(5);
+                const inputs = [
+                    Number.isFinite(bd.geometry_weight) && `Geometry ${bd.geometry_weight * 100}% × ${bd.geometry_cosine.toFixed(5)}`,
+                    Number.isFinite(bd.appearance_weight) && `Appearance ${bd.appearance_weight * 100}% × ${bd.appearance_cosine.toFixed(5)}`,
+                ].filter(Boolean);
+                formulaEl.textContent = `${inputs.join(' + ') || bd.formula}\nCosine ${combined} × 100 · 0% minimum`;
                 formulaEl.hidden = false;
             } else {
                 formulaEl.textContent = '';
@@ -171,12 +173,15 @@ export class DetailView {
             }
         }
 
-        document.getElementById('scoreDiffNote').textContent = match.difference_note || '';
+        const regions = (match.match_reasons || []).filter(reason => reason.trait !== 'Overall facial resemblance');
+        const regionNote = regions.length ? 'Feature percentages measure facial proportions on a separate scale. ' : '';
+        document.getElementById('scoreDiffNote').textContent = regionNote + (match.difference_note || '');
         document.getElementById('scorePhotoNote').textContent = match.photo_note || '';
 
         const list = document.getElementById('scoreReasonsList');
         list.replaceChildren();
-        for (const reason of match.match_reasons || []) {
+        list.hidden = regions.length === 0;
+        for (const reason of regions) {
             const li = document.createElement('li');
             li.className = 'score-breakdown-row';
             const left = document.createElement('div');
@@ -210,6 +215,7 @@ export class DetailView {
 
         const resolved = await requestMatchLandmarks({
             entryId: match.entry_id,
+            entryVersion: match.entry_version,
             matchPercent: getMatchScore(match),
             rank: activeRank,
             userProfile: profile,

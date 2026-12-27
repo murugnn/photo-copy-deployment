@@ -38,7 +38,6 @@ from face_utils import (
     crop_portrait,
     detect_gender,
     extract_landmark_profile,
-    legacy_distance_to_percent,
     load_gender_net,
     load_image_rgb,
     load_bundled_portraits,
@@ -63,10 +62,12 @@ THUMB_SIZE_THRESHOLD_BYTES = 220 * 1024
 THUMB_MAX_DIM = 560
 
 INDIAN_GALLERY_GROUPS = {
+    "Wikimedia · Bengali Cinema": "Bengali",
     "Wikimedia · Indian Cinema": "Hindi",
     "Wikimedia · Hindi Cinema": "Hindi",
     "Wikimedia · Kannada Cinema": "Kannada",
     "Wikimedia · Malayalam Cinema": "Malayalam",
+    "Wikimedia · Marathi Cinema": "Marathi",
     "Wikimedia · Tamil Cinema": "Tamil",
     "Wikimedia · Telugu Cinema": "Telugu",
     "Wikimedia · Indian Music": "Music",
@@ -722,22 +723,18 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 if profile:
                     cand_profiles[fname] = profile
 
-        use_legacy_pct = idx is not None and idx.engine_mode == "dlib_legacy"
         top_matches = []
         for rank_idx, (score_val, fname) in enumerate(matches, start=1):
-            pct = (
-                legacy_distance_to_percent(score_val)
-                if use_legacy_pct
-                else cosine_to_percent(score_val, cross_gender=cross_gender_applied)
-            )
+            pct = cosine_to_percent(score_val)
             entry_idx, display_name, source_name = idx.get_metadata(fname)
+            entry_version = _portrait_version(fname)
             original_url = None
             source_url = None
             bundled = bundled_portraits.get(fname)
             if fname.startswith(("http://", "https://")):
                 original_url = fname
                 source_url = bundled["source_page"] if bundled else fname
-                share_url = url_for("serve_remote_face", entry_idx=entry_idx, v=_portrait_version(fname))
+                share_url = url_for("serve_remote_face", entry_idx=entry_idx, v=entry_version)
                 img_url = share_url if bundled or "wikimedia.org" in fname else fname
             else:
                 img_url = url_for("serve_face", filename=fname)
@@ -751,26 +748,12 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 cand_profile=cand_profiles.get(fname),
                 extract_diag=extract_diag,
             )
-            branches = (
-                idx.branch_similarities(query_vec, fname)
-                if (query_vec is not None and not use_legacy_pct)
-                else None
-            )
-            score_breakdown: dict[str, Any] = {
-                "combined_cosine": round(float(score_val), 4),
-                "mode": "cross_gender" if cross_gender_applied else "standard",
-                "formula": (
-                    "Gender-neutral cosine across centered facial features"
-                    if cross_gender_applied
-                    else f"{1.0 - STANDARD_SFACE_WEIGHT:.2f} × Facial geometry + {STANDARD_SFACE_WEIGHT:.2f} × Deep features"
-                ),
-            }
-            if branches:
-                score_breakdown.update(branches)
+            score_breakdown = idx.score_breakdown(query_vec, fname, score_val, cross_gender_applied)
 
             top_matches.append(
                 {
                     "entry_id": entry_idx,
+                    "entry_version": entry_version,
                     "matched_image_url": img_url,
                     "share_image_url": share_url,
                     "original_image_url": original_url,
@@ -782,7 +765,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     } if bundled and bundled.get("wikidata_id") else None,
                     "display_name": display_name,
                     "source": source_name,
-                    "match_score": round(float(score_val), 6),
+                    "match_score": score_val,
                     "match_percent": pct,
                     "score_breakdown": score_breakdown,
                     "reason_summary": explanation["reason_summary"],
@@ -839,6 +822,10 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         entry_id = payload.get("entry_id")
         if not isinstance(entry_id, int) or entry_id < 0 or entry_id >= len(idx):
             return jsonify({"success": False, "error": "Invalid celebrity entry."}), 404
+        fname = idx.filenames[entry_id]
+        entry_version = payload.get("entry_version")
+        if entry_version is not None and entry_version != _portrait_version(fname):
+            return jsonify({"success": False, "error": "This portrait has moved in the archive."}), 404
 
         raw_user_prof = payload.get("user_profile")
         user_prof: dict[str, tuple[float, ...]] | None = None
@@ -851,7 +838,6 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             if parsed:
                 user_prof = parsed
 
-        fname = idx.filenames[entry_id]
         bundled = current_app.extensions["bundled_portraits"].get(fname)
         landmark_cache: _BoundedLRUCache = current_app.extensions["landmark_cache"]
         cand_prof = (bundled or {}).get("landmarks") or landmark_cache.get(fname)
@@ -876,6 +862,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 pass
 
         match_percent = payload.get("match_percent", 0)
+        if not isinstance(match_percent, (int, float)) or not 0 <= match_percent <= 100:
+            match_percent = 0
         rank = payload.get("rank", 1)
         expl = idx.explain_match(
             filename=fname,

@@ -63,10 +63,13 @@ def test_load_image_rgb_handles_rgba_png():
     assert arr.shape == (64, 64, 3)
 
 
-def test_cosine_to_percent_calibrated_monotonic():
-    assert cosine_to_percent(0.98) == 100
+def test_cosine_to_percent_displays_the_measured_score():
+    assert cosine_to_percent(1.0) == 100
+    assert cosine_to_percent(0.9997) == 99.9
+    assert cosine_to_percent(0.98) == 98
+    assert cosine_to_percent(0.4216) == 42.2
     assert cosine_to_percent(0.80) > cosine_to_percent(0.50) > cosine_to_percent(0.20) > cosine_to_percent(0.0)
-    assert cosine_to_percent(-0.5) >= 10
+    assert cosine_to_percent(-0.5) == 0
 
 
 def test_detect_gender_clamps_bounds_and_handles_missing_net():
@@ -947,6 +950,8 @@ def test_single_branch_rescue_landmark_explanations_and_automatic_cross_gender(t
     assert len(regions) == 4
     assert regions[0]["region"] == "eye_brow"
     assert regions[-1]["region"] == "jaw_shape"
+    nose = next(region for region in regions if region["region"] == "nose_mid")
+    assert nose["pct"] == round((0.38 / 0.39 + 0.44 / 0.45) * 50, 1)
 
     expl = idx.explain_match(
         filename="https://cdn.example.org/c1.jpg",
@@ -992,6 +997,8 @@ def test_single_branch_rescue_landmark_explanations_and_automatic_cross_gender(t
     ).get_json()
     assert res["success"] is True
     assert res["reason_summary"]
+    assert res["score_breakdown"]["formula"] == "Cosine of facial geometry"
+    assert "appearance_weight" not in res["score_breakdown"]
     assert [reason["trait"] for reason in res["match_reasons"]] == ["Overall facial resemblance"]
     assert res["top_matches"][0]["difference_note"]
     assert "tight-crop border padding" in res["photo_note"]
@@ -1169,10 +1176,8 @@ def test_doppelganger_calibration_low_ram_neutral_and_p21_genders(tmp_path):
     import fetch_faces
     from face_utils import fit_embedding_gender_probe
 
-    # Calibrated percentage scales sensibly across genuine lookalike similarity range
-    assert cosine_to_percent(0.42) >= 80
+    assert cosine_to_percent(0.42) == 42
     assert cosine_to_percent(0.55) > cosine_to_percent(0.42) > cosine_to_percent(0.25)
-    assert cosine_to_percent(0.60, cross_gender=True) > cosine_to_percent(0.42, cross_gender=True)
 
     # Zero-matrix neutral projection matches explicit neutral projection cleanly
     rng = np.random.default_rng(7)
@@ -1297,8 +1302,16 @@ def test_exact_score_calculation_monotonic_and_landmarks(tmp_path):
 
     # Exact weighted cosine math matches branch components
     bd = r1["top_matches"][0]["score_breakdown"]
-    reconstructed = 0.40 * bd["geometry_cosine"] + 0.60 * bd["appearance_cosine"]
-    assert abs(reconstructed - bd["combined_cosine"]) <= 2e-4
+    assert bd["geometry_weight"] == 0.40
+    assert bd["appearance_weight"] == 0.60
+    reconstructed = bd["geometry_weight"] * bd["geometry_cosine"] + bd["appearance_weight"] * bd["appearance_cosine"]
+    assert abs(reconstructed - bd["combined_cosine"]) <= 1e-6
+    assert all(m["match_percent"] == cosine_to_percent(m["match_score"]) for m in r1["top_matches"])
+
+    # Higher photo quality must never promote a lower cosine.
+    near = np.array([0.50, 0.500001, 0.49], dtype=np.float32)
+    ranked = idx.matches_in_group(idx.encodings[0], "Female", top_k=3, similarities=near)
+    assert ranked[0][1] == idx.filenames[1]
 
     # On-demand landmark comparison resolves 4 region traits cleanly
     u_prof = {"eye_brow": [0.45, 0.22, 0.30], "jaw_shape": [1.15, 0.72, 0.26], "nose_mid": [0.38, 0.44], "mouth_lower": [0.55, 0.26, 0.65]}
@@ -1308,11 +1321,13 @@ def test_exact_score_calculation_monotonic_and_landmarks(tmp_path):
     ):
         lm_res = c.post(
             "/match-landmarks",
-            json={"entry_id": 2, "match_percent": pcts[0], "rank": 1, "user_profile": u_prof},
+            json={"entry_id": 2, "entry_version": r1["top_matches"][0]["entry_version"],
+                  "match_percent": pcts[0], "rank": 1, "user_profile": u_prof},
         ).get_json()
     assert lm_res["success"] is True
     assert lm_res["has_landmarks"] is True
     assert len(lm_res["match_reasons"]) == 4
+    assert c.post("/match-landmarks", json={"entry_id": 2, "entry_version": "old-portrait"}).status_code == 404
 
 
 

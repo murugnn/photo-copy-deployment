@@ -2,7 +2,7 @@
 
 [Open PhotoCOPY](https://photocopy-in.onrender.com/)
 
-Find your closest celebrity lookalike from a portrait upload or webcam capture across **7,970** indexed portraits (**5,341** named public figures), compare the top **10** matches in a light-theme 3D Spiral, explore plain-language facial feature resemblances, and download a shareable comparison poster.
+Find your closest celebrity lookalike from a portrait upload or webcam capture across **10,489** indexed portraits (**6,769** named public figures), compare the top **10** matches in a light-theme 3D Spiral, explore facial feature resemblances, and download a shareable comparison poster.
 
 Built by [S Murugan](https://murugnn.vercel.app/) with Team WithoutCHAYA · [Buy me a coffee](https://buymeacoffee.com/murugnn9d)
 
@@ -36,13 +36,14 @@ Defaults load the shipped Dual-Engine index (`face_index.npz`) and ONNX models w
 ## Matching pipeline
 
 1. Browsers downsize large uploads up to an `800px` long edge cleanly in memory; the server decodes EXIF orientation and bounds compressed and uncompressed dimensions.
-2. YuNet detects the primary face and keeps its coordinates aligned through flip, tilt, and lighting adjustments. Standard search combines the two normalized similarity scores with weights of 56% for aligned SFace and 44% for dlib. A usable single model can complete the search when the other branch fails.
-3. The ranker automatically selects one collection and returns up to `10` different people. For ambiguous photos, it tries a second crop and checks nearby indexed portraits before asking for a clearer upload. Portraits with conflicting collection labels are excluded from matching. Search uses indexed portraits without waiting on image hosts. Region comparisons use measured landmarks from both portraits when available.
-4. User photos are processed purely in memory and never saved to disk. Comparison posters are rendered on demand in the browser.
+2. YuNet detects the primary face and keeps its coordinates aligned through flip, tilt, and lighting adjustments. Standard search weights aligned SFace cosine at 60% and dlib cosine at 40%. A usable single model can complete the search when the other branch fails.
+3. The ranker automatically selects one collection and returns up to `10` different people. For ambiguous photos, it tries a second crop and checks nearby indexed portraits before asking for a clearer upload. Portraits with conflicting collection labels are excluded from matching. Search uses indexed portraits without waiting on image hosts.
+4. The displayed score is the ranking cosine multiplied by 100, with negative values shown as 0%. A cosine of 0.42 displays as 42%. When both portraits have measured landmarks, each feature's separate percentage averages the overlap of their corresponding ratios.
+5. User photos are processed purely in memory and never saved to disk. Comparison posters are rendered on demand in the browser.
 
 ## Rebuild or expand the portrait archive
 
-The Indian collection bundles 230 licensed portraits from Hindi, Tamil, Telugu, Malayalam, and Kannada cinema and Indian music. Each record credits the source and license in the [portrait manifest](static/portraits/india/manifest.json) and on the app’s Photo credits page. PhotoCOPY serves the crops locally and uses precomputed facial landmarks for the match breakdown.
+The Indian collection bundles 337 licensed portraits from Hindi, Tamil, Telugu, Malayalam, Kannada, Bengali, and Marathi cinema and Indian music. Each record credits the source and license in the [portrait manifest](static/portraits/india/manifest.json) and on the app’s Photo credits page. PhotoCOPY serves the crops locally and uses precomputed facial landmarks for the match breakdown.
 
 ```sh
 pip install -r requirements-dev.txt

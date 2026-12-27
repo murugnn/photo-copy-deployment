@@ -103,32 +103,11 @@ def _l2_normalize(arr: np.ndarray, axis: int = -1) -> np.ndarray:
     return arr / np.maximum(norm, 1e-9)
 
 
-def cosine_to_percent(sim: float, cross_gender: bool = False) -> float | int:
-    """
-    Maps a Dual-Engine cosine similarity in [-1, 1] deterministically to an
-    exact calibrated resemblance percentage in [10, 100].
-    """
-    s = float(sim)
-    if s >= 0.95:
-        return 100
-    if s <= -0.5:
-        return 10.0
-    if s <= 0.0:
-        return round(max(10.0, 18.0 + s * 16.0), 1)
-    clamped = min(0.95, s)
-    s0 = 1.0 / (1.0 + math.exp(-7.6 * (0.0 - 0.228)))
-    s1 = 1.0 / (1.0 + math.exp(-7.6 * (0.95 - 0.228)))
-    sv = 1.0 / (1.0 + math.exp(-7.6 * (clamped - 0.228)))
-    pct = 18.0 + 81.4 * ((sv - s0) / (s1 - s0))
-    return round(min(99.9, max(18.0, pct)), 1)
-
-
-def legacy_distance_to_percent(dist: float) -> int:
-    """Fallback percentage curve when using legacy raw dlib L2 distances."""
-    if dist <= 0.0:
-        return 100
-    norm = min(1.0, max(0.0, (0.62 - dist) / (0.62 - 0.30)))
-    return int(round(40.0 + (norm ** 0.58) * 59.0))
+def cosine_to_percent(sim: float) -> float:
+    """Display positive cosine on a 0–100 scale using one decimal place."""
+    if sim >= 1.0 - 1e-6:
+        return 100.0
+    return min(99.9, round(max(0.0, sim) * 100.0, 1))
 
 
 def load_image_rgb(
@@ -1264,7 +1243,6 @@ class FaceIndex:
             if quality_scores is not None
             else np.full(len(self.filenames), 60.0, dtype=np.float32)
         )
-        self._quality_bonus = 1e-5 * np.clip(self.quality_scores / 220.0, 0.0, 1.0)
         self.mu_dlib = mu_dlib
         self.mu_sface = mu_sface
         self.w_dlib = float(w_dlib)
@@ -1608,21 +1586,22 @@ class FaceIndex:
         self,
         indices: np.ndarray,
         similarities: np.ndarray,
-        rank_scores: np.ndarray,
         top_k: int,
         diversity_threshold: float,
     ) -> list[tuple[float, str]]:
         if top_k < 1 or len(indices) == 0:
             return []
+        scores = similarities[indices]
         pool_size = min(len(indices), max(64, top_k * 20))
         while True:
             if pool_size == len(indices):
                 pool = np.arange(len(indices))
             else:
-                pool = np.argpartition(-rank_scores, pool_size - 1)[:pool_size]
-                threshold = rank_scores[pool].min()
-                pool = np.flatnonzero(rank_scores >= threshold)
-            order = pool[np.lexsort((indices[pool], -rank_scores[pool]))]
+                pool = np.argpartition(-scores, pool_size - 1)[:pool_size]
+                threshold = scores[pool].min()
+                pool = np.flatnonzero(scores >= threshold)
+            entries = indices[pool]
+            order = pool[np.lexsort((entries, -self.quality_scores[entries], -scores[pool]))]
             ranked = self._diverse_top_k(
                 indices[order], similarities[indices[order]], top_k, diversity_threshold
             )
@@ -1708,8 +1687,7 @@ class FaceIndex:
             else:
                 similarities, _ = self._query_similarities(q)
 
-        ranks = similarities[indices] + self._quality_bonus[indices]
-        selected = self._rank_candidates(indices, similarities, ranks, top_k, diversity_threshold)
+        selected = self._rank_candidates(indices, similarities, top_k, diversity_threshold)
 
         if len(selected) < top_k and len(indices) < len(self):
             exact, _ = self._query_similarities(query_vec)
@@ -1718,28 +1696,52 @@ class FaceIndex:
 
     def branch_similarities(
         self, query_vec: np.ndarray, filename: str
-    ) -> dict[str, float | int] | None:
+    ) -> dict[str, float]:
         """Computes exact normalized cosine similarities on the geometry and appearance branches."""
         idx = self.filename_to_idx.get(filename)
         if idx is None or self.engine_mode != "dual" or self.encodings.shape[1] != 256:
-            return None
+            return {}
         q = np.asarray(query_vec, dtype=np.float32)
         if q.shape[0] != 256:
-            return None
+            return {}
         dl_q_norm = float(np.linalg.norm(q[:128]))
         sf_q_norm = float(np.linalg.norm(q[128:]))
-        out: dict[str, float | int] = {}
+        out: dict[str, float] = {}
         if dl_q_norm > 1e-6:
             dl_cand = _l2_normalize(self.encodings[idx, :128])
             dl_cos = float(np.dot(dl_cand, q[:128] / dl_q_norm))
-            out["geometry_cosine"] = round(dl_cos, 4)
-            out["geometry_percent"] = cosine_to_percent(dl_cos)
+            out["geometry_cosine"] = dl_cos
         if sf_q_norm > 1e-6:
             sf_cand = _l2_normalize(self.encodings[idx, 128:])
             sf_cos = float(np.dot(sf_cand, q[128:] / sf_q_norm))
-            out["appearance_cosine"] = round(sf_cos, 4)
-            out["appearance_percent"] = cosine_to_percent(sf_cos)
-        return out or None
+            out["appearance_cosine"] = sf_cos
+        return out
+
+    def score_breakdown(
+        self, query_vec: np.ndarray, filename: str, cosine: float, cross_gender: bool
+    ) -> dict[str, float | str]:
+        """Describe the cosine used by the ranker for this result."""
+        branches = self.branch_similarities(query_vec, filename)
+        details: dict[str, float | str] = {
+            "combined_cosine": cosine,
+            "mode": "cross_gender" if cross_gender else "standard",
+        }
+        if cross_gender and self._gender_unit is not None and len(branches) != 1:
+            details["formula"] = "Cosine of projected facial embeddings"
+        elif len(branches) == 2 and not cross_gender:
+            details.update(branches)
+            details.update(
+                formula="Weighted cosine of facial geometry and appearance",
+                geometry_weight=1.0 - STANDARD_SFACE_WEIGHT,
+                appearance_weight=STANDARD_SFACE_WEIGHT,
+            )
+        elif len(branches) == 2:
+            details["formula"] = "Cosine of combined facial embeddings"
+        else:
+            details["formula"] = (
+                "Cosine of facial appearance" if "appearance_cosine" in branches else "Cosine of facial geometry"
+            )
+        return details
 
     def cross_gender_matches(
         self,
@@ -1783,7 +1785,6 @@ class FaceIndex:
             return []
         if similarities is None:
             similarities, _ = self._query_similarities(query_vec)
-        ranks = similarities + self._quality_bonus
 
         with self._lock:
             genders = list(self.genders)
@@ -1796,7 +1797,7 @@ class FaceIndex:
                 i for i, gender in enumerate(genders)
                 if not gender and not self.filenames[i].startswith(("http://", "https://"))
             ]
-            likely = sorted(uncached, key=ranks.__getitem__, reverse=True)[: max(8, top_k * 3)]
+            likely = sorted(uncached, key=similarities.__getitem__, reverse=True)[: max(8, top_k * 3)]
             for i in likely:
                 try:
                     rgb = load_image_rgb(Path(db_folder) / self.filenames[i], max_dimension=560)
@@ -1818,12 +1819,12 @@ class FaceIndex:
                     matched.append(i)
 
         indices = np.asarray(matched, dtype=np.int64)
-        return self._rank_candidates(indices, similarities, ranks[indices], top_k, diversity_threshold)
+        return self._rank_candidates(indices, similarities, top_k, diversity_threshold)
 
     def explain_match(
         self,
         filename: str,
-        match_percent: int,
+        match_percent: float,
         rank: int,
         user_profile: dict[str, tuple[float, ...]] | None = None,
         cand_profile: dict[str, tuple[float, ...]] | None = None,
@@ -1854,7 +1855,7 @@ class FaceIndex:
                 reasons.append(
                     {
                         "trait": item["label"],
-                        "score_label": f"{item['pct']}%",
+                        "score_label": f"{item['pct']:g}%",
                         "detail": detail_text,
                         "tone": tone,
                     }
@@ -1864,28 +1865,28 @@ class FaceIndex:
             strongest = region_results[0]
             runner = region_results[1] if len(region_results) > 1 else None
             weakest = region_results[-1]
-            second_clause = f" and {runner['label'].lower()} ({runner['pct']}%)" if runner else ""
+            second_clause = f" and {runner['label'].lower()} ({runner['pct']:g}%)" if runner else ""
             summary = (
-                f"{display_name} looks closest around the {strongest['label'].lower()} ({strongest['pct']}%)"
+                f"{display_name} looks closest around the {strongest['label'].lower()} ({strongest['pct']:g}%)"
                 f"{second_clause}."
             )
             if weakest["pct"] < strongest["pct"] - 4:
                 diff_note = (
                     f"The widest measured difference is around the {weakest['label'].lower()} "
-                    f"({weakest['pct']}%)."
+                    f"({weakest['pct']:g}%)."
                 )
             else:
                 diff_note = (
                     f"The measured feature groups align at comparable levels "
-                    f"({weakest['pct']}%–{strongest['pct']}%)."
+                    f"({weakest['pct']:g}%–{strongest['pct']:g}%)."
                 )
         else:
-            summary = f"{display_name} ranks #{rank} for overall facial resemblance ({match_percent}%)."
+            summary = f"{display_name} ranks #{rank} for overall facial resemblance ({match_percent:g}%)."
             diff_note = "A feature-by-feature comparison needs measurable landmarks in both portraits."
             reasons.append(
                 {
                     "trait": "Overall facial resemblance",
-                    "score_label": f"{match_percent}%",
+                    "score_label": f"{match_percent:g}%",
                     "detail": "This estimate compares the face as a whole.",
                     "tone": "high" if match_percent >= 84 else "mid",
                 }
@@ -2053,7 +2054,7 @@ def compare_landmark_profiles(
     user_prof: dict[str, tuple[float, ...]] | None,
     cand_prof: dict[str, tuple[float, ...]] | None,
 ) -> list[dict[str, object]]:
-    """Compares two physical facial proportion profiles and returns traits sorted strongest-first."""
+    """Compare like-for-like ratios. Each measurement contributes smaller ÷ larger."""
     if not user_prof or not cand_prof:
         return []
 
@@ -2069,8 +2070,14 @@ def compare_landmark_profiles(
         c_vals = cand_prof.get(key)
         if not u_vals or not c_vals or len(u_vals) != len(c_vals):
             continue
-        diff = float(np.mean(np.abs(np.asarray(u_vals) - np.asarray(c_vals))))
-        pct = round(max(15.0, min(99.0, 100.0 * float(np.exp(-2.8 * diff)))), 1)
+        user_ratios = np.asarray(u_vals, dtype=np.float64)
+        candidate_ratios = np.asarray(c_vals, dtype=np.float64)
+        low = np.minimum(user_ratios, candidate_ratios)
+        high = np.maximum(user_ratios, candidate_ratios)
+        if not np.isfinite(low).all() or not np.isfinite(high).all() or np.any(low < 0):
+            continue
+        overlap = np.divide(low, high, out=np.ones_like(high), where=high > 0)
+        pct = round(100.0 * float(np.mean(overlap)), 1)
         qualifier = "Strong" if pct >= 88 else ("Noticeable" if pct >= 78 else "Moderate")
         results.append(
             {
@@ -2081,5 +2088,5 @@ def compare_landmark_profiles(
             }
         )
 
-    results.sort(key=lambda item: (-int(item["pct"]), str(item["label"])))
+    results.sort(key=lambda item: (-float(item["pct"]), str(item["label"])))
     return results
