@@ -29,11 +29,11 @@
     <link rel="icon" href="{{ url_for('static', filename='studio/mark.svg', v=4) }}" type="image/svg+xml">
     <link rel="preload" href="{{ url_for('static', filename='fonts/hanken-grotesk-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css', v=6) }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css', v=11) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css', v=12) }}">
     <script src="{{ url_for('static', filename='vendor/gsap/gsap.min.js') }}" defer></script>
     <script src="{{ url_for('static', filename='vendor/gsap/Observer.min.js') }}" defer></script>
     <script id="initialGalleryData" type="application/json">{{ initial_gallery | tojson }}</script>
-    <script type="module" src="{{ url_for('static', filename='js/app.js', v=11) }}"></script>
+    <script type="module" src="{{ url_for('static', filename='js/app.js', v=12) }}"></script>
 </head>
 <body>
     <a class="skip-link" href="#studioStage">Skip to portrait finder</a>
@@ -114,15 +114,23 @@
                             <button class="pill-btn pill-btn-secondary" id="uploadSampleBtn" type="button" data-sample="{{ url_for('static', filename='studio/sample-mae-jemison.jpg') }}" data-sample-name="Mae Jemison">Try sample {{ icon('out', 13) }}</button>
                         </div>
 
-                        <div class="upload-actions-group" id="uploadSelectedActions" hidden>
-                            <button class="pill-btn pill-btn-primary pill-btn-lg" id="submitMatchBtn" type="button">Find My Match {{ icon('arrow-right', 16) }}</button>
-                        </div>
-
-                        <div class="mode-segmented" id="modeBar" role="radiogroup" aria-label="Match mode">
+                        <div class="mode-segmented" id="modeBar" role="radiogroup" aria-label="Match mode" aria-describedby="modeHint">
                             <button id="modeStandardBtn" type="button" role="radio" aria-checked="true">Standard match</button>
                             <button id="modeCrossBtn" type="button" role="radio" aria-checked="false" tabindex="-1">Cross-gender</button>
                         </div>
-                        <p class="mode-hint-copy" id="modeHint">Search across all matching faces in the archive.</p>
+                        <p class="mode-hint-copy" id="modeHint">Search the same group as your portrait.</p>
+
+                        <div class="upload-actions-group" id="uploadSelectedActions" hidden>
+                            <div class="portrait-group-field">
+                                <label for="portraitGroup">Portrait group</label>
+                                <select id="portraitGroup">
+                                    <option value="auto">Automatic</option>
+                                    <option value="men">Men</option>
+                                    <option value="women">Women</option>
+                                </select>
+                            </div>
+                            <button class="pill-btn pill-btn-primary pill-btn-lg" id="submitMatchBtn" type="button">Find My Match {{ icon('arrow-right', 16) }}</button>
+                        </div>
 
                         <div class="upload-secondary-edits" id="uploadEditActions" hidden>
                             <button class="text-link-btn" id="replacePhotoBtn" type="button">Replace photo</button>
@@ -154,7 +162,7 @@
                         </button>
 
                         <!-- Submitted User Original Portrait Reference Card -->
-                        <button class="spiral-user-card" id="spiralUserCard" type="button" aria-label="Your submitted portrait — click to change photo">
+                        <button class="spiral-user-card" id="spiralUserCard" type="button" aria-label="Edit portrait and match settings">
                             <div class="spiral-user-frame">
                                 <img id="spiralUserThumb" alt="Your submitted portrait">
                             </div>

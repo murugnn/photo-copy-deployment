@@ -12,7 +12,7 @@ People with a selfie or portrait who want to see their closest public-figure loo
 
 ## Purpose
 
-Make the first match easy to try and give each result a useful side-by-side comparison. Portrait sources, an optional score explanation, and an explicit fallback when Cross-gender matching is unavailable help put the result in context.
+Make the first match easy to try and give each result a useful side-by-side comparison. Show which collection the search used and let users correct the automatic portrait group.
 
 ## Operating Context
 

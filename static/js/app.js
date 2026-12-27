@@ -5,9 +5,9 @@ import {
     getPortraitSources,
     preparePortraitBlob,
     requestCelebrityMatches,
-} from './api.js?v=10';
+} from './api.js?v=11';
 import { RibbonStage } from './ribbonStage.js';
-import { UploadController } from './uploadController.js?v=8';
+import { UploadController } from './uploadController.js?v=9';
 import { SpiralScene } from './spiral/SpiralScene.js';
 import { DetailView } from './detailView.js?v=10';
 
@@ -111,9 +111,10 @@ class PhotoCopyApp {
             this.upload.setCrossGender(nextCross);
             this.startSearchFlow({
                 photo: this.submittedPhoto,
-                previewUrl: this.userPreviewDataUrl,
+                previewUrl: this.upload.previewUrl,
                 sampleName: this.sampleName,
                 crossGender: nextCross,
+                portraitGroup: this.portraitGroup,
             });
         });
 
@@ -168,12 +169,13 @@ class PhotoCopyApp {
         this.ribbons.playEntrance({ skipDelay: false });
     }
 
-    async startSearchFlow({ photo, previewUrl, sampleName, crossGender }) {
+    async startSearchFlow({ photo, previewUrl, sampleName, crossGender, portraitGroup = 'auto' }) {
         this.upload.clearError();
         this.submittedPhoto = photo;
         this.userPreviewDataUrl = previewUrl;
         this.sampleName = sampleName;
         this.crossGender = Boolean(crossGender);
+        this.portraitGroup = portraitGroup;
 
         document.getElementById('spiralUserThumb').src = previewUrl;
         document.getElementById('spiralUserCaption').textContent = sampleName || 'Your portrait';
@@ -208,6 +210,7 @@ class PhotoCopyApp {
             const { data, matches } = await requestCelebrityMatches({
                 blob: preparedBlob,
                 crossGender: this.crossGender,
+                portraitGroup,
                 signal: controller.signal,
             });
             if (controller.signal.aborted) return;
@@ -224,6 +227,7 @@ class PhotoCopyApp {
             this.setView('home');
             this.ribbons.playEntrance({ skipDelay: true });
             this.upload.showError(msg);
+            if (err.code === 'portrait_group_required') this.upload.portraitGroup.focus();
         } finally {
             clearTimeout(timer);
             clearTimeout(swapStatusCopy);
@@ -235,6 +239,7 @@ class PhotoCopyApp {
         this.matches = (matches || []).slice(0, APP_CONFIG.topMatchesCount);
         this.activeMatchIndex = 0;
         this.userLandmarkProfile = data.user_landmark_profile || null;
+        this.matchGroup = data.match_group;
 
         if (data.preview_jpeg_base64) {
             this.userPreviewDataUrl = `data:image/jpeg;base64,${data.preview_jpeg_base64}`;
@@ -243,9 +248,6 @@ class PhotoCopyApp {
 
         const noticeBanner = document.getElementById('spiralNoticeBanner');
         const notices = [];
-        if (data.cross_gender && data.cross_gender_applied === false) {
-            notices.push('Cross-gender matching was unavailable for this photo. Showing closest gallery matches.');
-        }
         if (data.multiple_faces) {
             notices.push('Multiple faces detected. The result uses the main face. Crop to one person to match someone else.');
         }
@@ -278,7 +280,13 @@ class PhotoCopyApp {
             document.getElementById('spiralNoticeBanner').hidden = true;
             if (this.webglBroken) this.spiralFallback.hidden = true;
         } else {
-            document.getElementById('spiralModeText').textContent = this.crossGender ? 'Cross-gender' : 'Standard';
+            const mode = this.crossGender ? 'Cross-gender' : 'Standard';
+            const group = this.matchGroup === 'men' ? 'Men' : 'Women';
+            document.getElementById('spiralModeText').textContent = `${mode} · ${group}`;
+            const nextGroup = group === 'Men' ? 'women' : 'men';
+            document.getElementById('spiralModeToggleBtn').setAttribute(
+                'aria-label', `${mode} match for ${group.toLowerCase()}. Switch to ${nextGroup}.`,
+            );
             if (this.webglBroken) this.spiralFallback.hidden = false;
         }
     }

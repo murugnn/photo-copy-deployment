@@ -571,6 +571,27 @@ button:active:enabled { transform: scale(0.985); }
     margin-top: -6px;
 }
 
+.portrait-group-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-secondary);
+    font-size: 0.8125rem;
+}
+
+.portrait-group-field select {
+    min-height: 44px;
+    max-width: 100%;
+    padding: 0 8px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
 .upload-actions-group {
     display: flex;
     flex-wrap: wrap;
@@ -578,6 +599,14 @@ button:active:enabled { transform: scale(0.985); }
     align-items: center;
     gap: 8px 12px;
     width: 100%;
+}
+
+#uploadSelectedActions {
+    column-gap: 12px;
+}
+
+#submitMatchBtn {
+    min-height: 44px;
 }
 
 .upload-secondary-edits {

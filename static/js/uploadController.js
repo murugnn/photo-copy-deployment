@@ -1,5 +1,5 @@
 import { APP_CONFIG } from './config.js';
-import { canvasToJpegBlob, loadImageElement } from './api.js';
+import { canvasToJpegBlob, loadImageElement } from './api.js?v=11';
 
 function formatBytes(bytes) {
     if (!Number.isFinite(bytes) || bytes <= 0) return '';
@@ -47,6 +47,7 @@ export class UploadController {
         this.standardBtn = document.getElementById('modeStandardBtn');
         this.crossBtn = document.getElementById('modeCrossBtn');
         this.modeHint = document.getElementById('modeHint');
+        this.portraitGroup = document.getElementById('portraitGroup');
 
         this.cameraModal = document.getElementById('cameraModal');
         this.cameraTitle = document.getElementById('cameraModalTitle');
@@ -81,6 +82,7 @@ export class UploadController {
         document.getElementById('removePhotoBtn')?.addEventListener('click', () => this.clearPhoto());
         document.getElementById('submitMatchBtn')?.addEventListener('click', () => this.triggerSubmit());
         document.getElementById('errorBannerClose')?.addEventListener('click', () => this.clearError());
+        this.portraitGroup.addEventListener('change', () => this.clearError());
 
         this.fileInput.addEventListener('change', () => {
             const file = this.fileInput.files?.[0];
@@ -159,8 +161,8 @@ export class UploadController {
         this.standardBtn.tabIndex = this.crossGender ? -1 : 0;
         this.crossBtn.tabIndex = this.crossGender ? 0 : -1;
         this.modeHint.textContent = this.crossGender
-            ? 'Search a different appearance group for structural lookalikes.'
-            : 'Search the full gallery for your closest lookalikes.';
+            ? 'Search the opposite group for structural lookalikes.'
+            : 'Search the same group as your portrait.';
     }
 
     showError(message) {
@@ -244,6 +246,7 @@ export class UploadController {
         this.idleActions.hidden = true;
         this.selectedActions.hidden = false;
         this.editActions.hidden = false;
+        this.portraitGroup.value = 'auto';
 
         const parts = [
             labelName || 'Selected portrait',
@@ -273,6 +276,7 @@ export class UploadController {
         this.idleActions.hidden = false;
         this.selectedActions.hidden = true;
         this.editActions.hidden = true;
+        this.portraitGroup.value = 'auto';
         this.clearError();
     }
 
@@ -286,6 +290,7 @@ export class UploadController {
             previewUrl: this.previewUrl,
             sampleName: this.sampleName,
             crossGender: this.crossGender,
+            portraitGroup: this.portraitGroup.value,
         });
     }
 

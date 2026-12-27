@@ -13,6 +13,7 @@ import urllib.error
 import urllib.request
 from collections import OrderedDict
 from itertools import zip_longest
+from pathlib import Path
 from typing import Any
 
 import cv2
@@ -27,6 +28,7 @@ from face_utils import (
     DB_STATIC_PATH,
     ENCODINGS_FILE,
     GENDERS_FILE,
+    GENDER_LIST,
     HNSW_FILE,
     INDEX_FILE,
     FaceIndex,
@@ -55,6 +57,7 @@ logging.basicConfig(
 logger = logging.getLogger("photocopy")
 
 CANONICAL_HOME = "https://photocopy-in.onrender.com/"
+PORTRAIT_GROUPS = {"men": "Male", "women": "Female"}
 
 THUMB_CACHE_MAX_ITEMS = max(32, int(os.environ.get("THUMB_CACHE_MAX_ITEMS", "160")))
 THUMB_SIZE_THRESHOLD_BYTES = 220 * 1024
@@ -166,6 +169,7 @@ def find_best_matches(
     top_k: int = 3,
     use_flip_tta: bool = True,
     context_out: dict[str, Any] | None = None,
+    portrait_group: str | None = None,
 ) -> tuple[list[tuple[float, str]], str | None, str | None, int]:
     """
     Decodes uploaded image in memory, runs Dual-Engine extraction with Flip-TTA +
@@ -216,7 +220,9 @@ def find_best_matches(
             200,
         )
 
-    if isinstance(gender_net, GenderClassifier):
+    if portrait_group in GENDER_LIST:
+        user_gender = portrait_group
+    elif isinstance(gender_net, GenderClassifier):
         user_gender, _ = gender_net.classify_with_embedding(
             oriented_rgb,
             primary_box,
@@ -251,36 +257,33 @@ def find_best_matches(
             }
         )
 
-    cross_gender_applied = False
-    if secret_mode and user_gender in ("Male", "Female"):
-        similarities, _ = face_index._query_similarities(query_vec, neutral=True)
-        matches = face_index.cross_gender_matches(
-            query_vec=query_vec,
-            user_gender=user_gender,
-            db_folder=db_folder,
-            gender_net=gender_net,
-            pipeline=pipeline,
-            net_lock=net_lock,
-            top_k=top_k,
-            diversity_threshold=0.72,
-            similarities=similarities,
-        )
-        cross_gender_applied = bool(matches)
-
-    if not cross_gender_applied:
-        similarities, _ = face_index._query_similarities(query_vec, sface_weight=STANDARD_SFACE_WEIGHT)
-        matches = face_index.best_matches(
-            query_vec,
-            top_k=top_k,
-            diversity_threshold=0.72,
-            user_gender=user_gender if not secret_mode else None,
-            similarities=similarities,
+    if user_gender not in GENDER_LIST:
+        if context_out is not None:
+            context_out["error_code"] = "portrait_group_required"
+        return (
+            [], user_gender,
+            "Portrait group unclear. Choose Men or Women under Portrait group and try again.",
+            200,
         )
 
-    if context_out is not None:
-        context_out["cross_gender_applied"] = cross_gender_applied
+    target_group = user_gender
+    if secret_mode:
+        target_group = "Female" if user_gender == "Male" else "Male"
+    similarities, _ = face_index._query_similarities(
+        query_vec,
+        neutral=secret_mode,
+        sface_weight=None if secret_mode else STANDARD_SFACE_WEIGHT,
+    )
+    matches = face_index.matches_in_group(
+        query_vec, target_group, db_folder=db_folder, gender_net=gender_net,
+        pipeline=pipeline, net_lock=net_lock, top_k=top_k,
+        diversity_threshold=0.72, similarities=similarities,
+    )
     if not matches:
-        return [], user_gender, "No matches are available right now.", 200
+        return [], user_gender, "No matches in this collection. Try the other match mode.", 200
+    if context_out is not None:
+        context_out["cross_gender_applied"] = secret_mode
+        context_out["match_group"] = "men" if target_group == "Male" else "women"
     return matches, user_gender, None, 200
 
 
@@ -317,6 +320,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             hnsw_path=app.config["HNSW_FILE"],
             db_folder=None if app.config["REMOTE_ONLY_DB"] else app.config["DB_FOLDER"],
             remote_only=bool(app.config["REMOTE_ONLY_DB"]),
+            manifest_path=Path(__file__).with_name("remote_faces.json"),
         )
 
     pipeline = (
@@ -648,6 +652,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             request.form.get("cross_gender", "").lower() == "true"
             or request.form.get("secret_mode", "").lower() == "true"
         )
+        portrait_group = request.form.get("portrait_group", "auto").strip().lower()
+        if portrait_group != "auto" and portrait_group not in PORTRAIT_GROUPS:
+            return jsonify({"success": False, "error": "Choose Automatic, Men, or Women."}), 400
         req_top_k = request.form.get("top_k", default=3, type=int)
         top_k = max(1, min(12, req_top_k if req_top_k is not None else 3))
         idx: FaceIndex | None = current_app.extensions.get("face_index")
@@ -667,10 +674,14 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             top_k=top_k,
             use_flip_tta=bool(current_app.config.get("USE_FLIP_TTA", True)),
             context_out=match_ctx,
+            portrait_group=PORTRAIT_GROUPS.get(portrait_group),
         )
 
         if error:
-            return jsonify({"success": False, "error": error}), status_code
+            failure = {"success": False, "error": error}
+            if error_code := match_ctx.get("error_code"):
+                failure["error_code"] = error_code
+            return jsonify(failure), status_code
 
         oriented_rgb = match_ctx.get("oriented_rgb")
         primary_box = match_ctx.get("primary_box")
@@ -808,6 +819,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 "user_gender": user_gender,
                 "cross_gender": is_cross_gender,
                 "cross_gender_applied": cross_gender_applied,
+                "match_group": match_ctx["match_group"],
                 "secret_mode": is_cross_gender,
                 "engine_mode": idx.engine_mode if idx is not None else "dual",
                 "latency_ms": latency_ms,

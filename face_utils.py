@@ -8,6 +8,7 @@ import math
 import os
 import threading
 import unicodedata
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import BinaryIO, Sequence
 
@@ -71,6 +72,30 @@ def load_bundled_portraits() -> dict[str, dict]:
             with manifest.open(encoding="utf-8") as stream:
                 portraits.update((record["url"], record) for record in json.load(stream))
     return portraits
+
+
+def load_manifest_metadata(
+    remote_manifest: str | os.PathLike[str] | None,
+) -> tuple[dict[str, tuple[str, str]], dict[str, str]]:
+    """Read portrait names and source-supplied collection labels by URL."""
+    meta: dict[str, tuple[str, str]] = {}
+    genders: dict[str, str] = {}
+    if not remote_manifest or not os.path.exists(remote_manifest):
+        return meta, genders
+    with open(remote_manifest, encoding="utf-8") as stream:
+        for item in json.load(stream):
+            if isinstance(item, str):
+                item = {"url": item}
+            if not isinstance(item, dict):
+                continue
+            url = str(item.get("url", "")).strip()
+            if not url.startswith(("http://", "https://")):
+                continue
+            meta[url] = (str(item.get("name", "")).strip(), str(item.get("source", "")).strip())
+            gender = str(item.get("gender", "")).strip()
+            if gender in GENDER_LIST:
+                genders[url] = gender
+    return meta, genders
 
 
 def _l2_normalize(arr: np.ndarray, axis: int = -1) -> np.ndarray:
@@ -311,9 +336,11 @@ class GenderClassifier:
         else:
             return "Unknown", None
 
-        if p_final >= 0.54:
+        # If both estimates are available, avoid routing a strongly disagreeing
+        # portrait even when the weighted average clears the threshold.
+        if p_final >= 0.65 and (p_vis is None or p_vis >= 0.55) and (p_emb is None or p_emb >= 0.40):
             return "Male", p_final
-        if p_final <= 0.46:
+        if p_final <= 0.35 and (p_vis is None or p_vis <= 0.45) and (p_emb is None or p_emb <= 0.60):
             return "Female", p_final
         return "Unknown", p_final
 
@@ -388,9 +415,9 @@ def detect_gender(
         )
         if p is None:
             return "Unknown"
-        if p >= 0.54:
+        if p >= 0.65:
             return "Male"
-        if p <= 0.46:
+        if p <= 0.35:
             return "Female"
         return "Unknown"
 
@@ -413,7 +440,9 @@ def detect_gender(
         else:
             gender_net.setInput(blob)
             preds = gender_net.forward()
-        return GENDER_LIST[int(np.argmax(preds[0]))]
+        probabilities = preds[0]
+        best = int(np.argmax(probabilities))
+        return GENDER_LIST[best] if probabilities[best] >= 0.65 else "Unknown"
     except Exception as exc:
         logger.warning("Gender detection failed: %s", exc)
         return "Unknown"
@@ -1168,6 +1197,7 @@ class FaceIndex:
         hnsw_index=None,
         display_names: Sequence[str] | None = None,
         sources: Sequence[str] | None = None,
+        source_genders: dict[str, str] | None = None,
     ) -> None:
         if len(filenames) != len(fused_encodings):
             raise ValueError("filenames and fused_encodings length mismatch")
@@ -1204,6 +1234,7 @@ class FaceIndex:
         self.genders: list[str] = (
             list(genders) if genders is not None else [""] * len(self.filenames)
         )
+        self._person_groups = self._guard_gallery_groups(source_genders or {})
         self.quality_scores: np.ndarray = (
             np.asarray(quality_scores, dtype=np.float32)
             if quality_scores is not None
@@ -1234,6 +1265,32 @@ class FaceIndex:
 
     def __len__(self) -> int:
         return len(self.filenames)
+
+    def _guard_gallery_groups(self, source_genders: dict[str, str]) -> dict[str, str]:
+        """Keep conflicting portraits out of the collections without relabeling the face."""
+        photo_votes: dict[str, Counter[str]] = defaultdict(Counter)
+        source_votes: dict[str, set[str]] = defaultdict(set)
+        for key, filename, group in zip(self.person_keys, self.filenames, self.genders):
+            if key and group in GENDER_LIST:
+                photo_votes[key][group] += 1
+            source_group = source_genders.get(filename)
+            if key and source_group in GENDER_LIST:
+                source_votes[key].add(source_group)
+
+        person_groups = {}
+        for key, labels in source_votes.items():
+            person_groups[key] = next(iter(labels)) if len(labels) == 1 else "Unknown"
+        for key, votes in photo_votes.items():
+            if key not in person_groups and len(votes) > 1:
+                majority, count = votes.most_common(1)[0]
+                person_groups[key] = majority if count >= 4 * (sum(votes.values()) - count) else "Unknown"
+
+        for i, (filename, key, group) in enumerate(zip(self.filenames, self.person_keys, self.genders)):
+            expected = source_genders.get(filename, group)
+            person_group = person_groups.get(key, group)
+            if group != expected or (group in GENDER_LIST and group != person_group):
+                self.genders[i] = "Unknown"
+        return person_groups
 
     @property
     def cached_gender_count(self) -> int:
@@ -1293,6 +1350,7 @@ class FaceIndex:
         hnsw_path: str | os.PathLike[str] = HNSW_FILE,
         db_folder: str | os.PathLike[str] | None = None,
         remote_only: bool = False,
+        manifest_path: str | os.PathLike[str] | None = None,
     ) -> FaceIndex | None:
         if os.path.exists(index_path):
             return cls._load_npz(
@@ -1300,6 +1358,7 @@ class FaceIndex:
                 hnsw_path=hnsw_path,
                 db_folder=db_folder,
                 remote_only=remote_only,
+                manifest_path=manifest_path,
             )
         if not remote_only and os.path.exists(encodings_path):
             return cls._load_legacy_npy(
@@ -1315,6 +1374,7 @@ class FaceIndex:
         hnsw_path: str | os.PathLike[str] = HNSW_FILE,
         db_folder: str | os.PathLike[str] | None = None,
         remote_only: bool = False,
+        manifest_path: str | os.PathLike[str] | None = None,
     ) -> FaceIndex:
         with np.load(index_path, allow_pickle=False) as raw:
             raw_files = [str(f) for f in raw["filenames"]]
@@ -1435,6 +1495,7 @@ class FaceIndex:
             hnsw_index=hnsw_idx,
             display_names=display_names,
             sources=sources,
+            source_genders=load_manifest_metadata(manifest_path)[1],
         )
         logger.info(
             "Loaded %s face index: %d embeddings (%d high-confidence genders, ann=%s).",
@@ -1585,6 +1646,12 @@ class FaceIndex:
         if top_k < 1 or len(self) == 0:
             return []
 
+        if user_gender in GENDER_LIST:
+            return self.matches_in_group(
+                query_vec, user_gender, top_k=top_k,
+                diversity_threshold=diversity_threshold, similarities=similarities,
+            )
+
         indices = np.arange(len(self))
         if similarities is None:
             q = _l2_normalize(np.asarray(query_vec, dtype=np.float32))
@@ -1598,43 +1665,8 @@ class FaceIndex:
             else:
                 similarities, _ = self._query_similarities(q)
 
-        if user_gender in GENDER_LIST:
-            same_mask = np.fromiter(
-                (self.genders[i] == user_gender for i in indices),
-                dtype=bool,
-                count=len(indices),
-            )
-            same_indices = indices[same_mask]
-            same_ranks = similarities[same_indices] + self._quality_bonus[same_indices]
-            selected = self._rank_candidates(same_indices, similarities, same_ranks, top_k, diversity_threshold)
-            if len(selected) < top_k:
-                other_indices = indices[~same_mask]
-                if len(other_indices) > 0:
-                    other_ranks = similarities[other_indices] + self._quality_bonus[other_indices]
-                    seen_names = {self.person_keys[self.filename_to_idx[fn]] for _, fn in selected if self.person_keys[self.filename_to_idx[fn]]}
-                    seen_vecs = [self.encodings[self.filename_to_idx[fn]] for _, fn in selected]
-                    fill = self._rank_candidates(other_indices, similarities, other_ranks, top_k, diversity_threshold)
-                    for sim_val, fn in fill:
-                        if len(selected) >= top_k:
-                            break
-                        if fn in {f for _, f in selected}:
-                            continue
-                        idx_f = self.filename_to_idx[fn]
-                        pk = self.person_keys[idx_f]
-                        if pk and pk in seen_names:
-                            continue
-                        if any(
-                            float(self.encodings[idx_f] @ ov) >= (max(diversity_threshold, 0.96) if pk else diversity_threshold)
-                            for ov in seen_vecs
-                        ):
-                            continue
-                        selected.append((sim_val, fn))
-                        seen_vecs.append(self.encodings[idx_f])
-                        if pk:
-                            seen_names.add(pk)
-        else:
-            ranks = similarities[indices] + self._quality_bonus[indices]
-            selected = self._rank_candidates(indices, similarities, ranks, top_k, diversity_threshold)
+        ranks = similarities[indices] + self._quality_bonus[indices]
+        selected = self._rank_candidates(indices, similarities, ranks, top_k, diversity_threshold)
 
         if len(selected) < top_k and len(indices) < len(self):
             exact, _ = self._query_similarities(query_vec)
@@ -1684,6 +1716,30 @@ class FaceIndex:
         want_gender = "Female" if user_gender == "Male" else "Male"
         if similarities is None:
             similarities, _ = self._query_similarities(query_vec, neutral=True)
+        return self.matches_in_group(
+            query_vec, want_gender, db_folder=db_folder, gender_net=gender_net,
+            pipeline=pipeline, net_lock=net_lock, top_k=top_k,
+            diversity_threshold=diversity_threshold, similarities=similarities,
+        )
+
+    def matches_in_group(
+        self,
+        query_vec: np.ndarray,
+        want_gender: str,
+        *,
+        db_folder: str | None = None,
+        gender_net=None,
+        pipeline: FacePipeline | None = None,
+        net_lock: threading.Lock | None = None,
+        top_k: int = 3,
+        diversity_threshold: float = 0.85,
+        similarities: np.ndarray | None = None,
+    ) -> list[tuple[float, str]]:
+        """Rank labeled portraits in the selected collection only."""
+        if top_k < 1 or want_gender not in GENDER_LIST or len(self) == 0:
+            return []
+        if similarities is None:
+            similarities, _ = self._query_similarities(query_vec)
         ranks = similarities + self._quality_bonus
 
         with self._lock:
@@ -1692,7 +1748,7 @@ class FaceIndex:
 
         # Older local indexes may lack labels. Inspect only competitive local
         # portraits and keep all third-party downloads out of the request path.
-        if gender_net is not None:
+        if db_folder is not None and gender_net is not None:
             uncached = [
                 i for i, gender in enumerate(genders)
                 if not gender and not self.filenames[i].startswith(("http://", "https://"))
@@ -1710,6 +1766,8 @@ class FaceIndex:
                         if det is not None else "Unknown"
                     )
                 except (OSError, ValueError, Image.DecompressionBombError):
+                    gender = "Unknown"
+                if gender != self._person_groups.get(self.person_keys[i], gender):
                     gender = "Unknown"
                 with self._lock:
                     self.genders[i] = gender

@@ -42,3 +42,7 @@ PhotoCopy pairs a photography-first alabaster editorial composition inspired by 
 ## Camera
 
 The viewfinder fills the phone screen and adapts to landscape. Safe-area padding keeps the close button and shutter reachable. The mirrored image fills the frame, with white corner guides to help center the face. After capture, the same viewfinder holds the still for review, with Retake and Use photo. The selected photo uses the framing shown in the live view.
+
+## Match settings
+
+After photo selection, a labeled native select sits beside the primary action. Automatic is the default. The select receives focus when the app needs a manual choice, with the original preview still visible. The results control shows the search mode and collection and switches between the two modes using the same portrait.

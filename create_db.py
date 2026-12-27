@@ -50,6 +50,7 @@ from face_utils import (
     hnswlib,
     load_bundled_portraits,
     load_image_rgb,
+    load_manifest_metadata as _load_manifest_metadata,
     person_key,
 )
 
@@ -311,8 +312,8 @@ def _atomic_save_npy(path: str, payload: dict) -> None:
 
 def _consensus_gender_label(p_vis: float, p_emb: float | None) -> str:
     """
-    Applies strict dual-model consensus so cross-gender pools stay ~99.8% pure.
-    Ambiguous or disagreeing images become 'Unknown' (still eligible for normal search).
+    Combines appearance estimates for gallery labels. Ambiguous portraits are
+    labeled 'Unknown' until the manifest and the visible face cues agree.
     """
     if p_emb is None:
         if p_vis >= 0.85:
@@ -391,32 +392,6 @@ def optimize_local_storage(
             continue
     print(f"Storage optimization: shrunk {optimized} files, freed {bytes_saved / (1024 * 1024):.1f} MB.")
     return optimized, bytes_saved
-
-
-def _load_manifest_metadata(remote_manifest: str | None) -> tuple[dict[str, tuple[str, str]], dict[str, str]]:
-    """Loads URL -> (display_name, source) and optional verified gender mappings."""
-    meta: dict[str, tuple[str, str]] = {}
-    meta_genders: dict[str, str] = {}
-    if not remote_manifest or not os.path.exists(remote_manifest):
-        return meta, meta_genders
-    with open(remote_manifest, "r", encoding="utf-8") as fh:
-        raw_items = json.load(fh)
-    for item in raw_items:
-        if isinstance(item, str):
-            url = item.strip()
-            name, source, gender = "", "", ""
-        elif isinstance(item, dict):
-            url = str(item.get("url", "")).strip()
-            name = str(item.get("name", "")).strip()
-            source = str(item.get("source", "")).strip()
-            gender = str(item.get("gender", "")).strip()
-        else:
-            continue
-        if url.startswith(("http://", "https://")):
-            meta[url] = (name, source)
-            if gender in ("Male", "Female"):
-                meta_genders[url] = gender
-    return meta, meta_genders
 
 
 def build_index(
@@ -617,8 +592,11 @@ def build_index(
     genders = []
     for f, pv, pe in zip(ordered_files, vis_probs, emb_probs):
         g = _consensus_gender_label(float(pv), None if pe is None else float(pe))
-        if g == "Unknown":
-            mg = manifest_genders.get(f)
+        mg = manifest_genders.get(f)
+        if mg is not None and g != "Unknown" and g != mg:
+            # The named person and the detected face may differ in this portrait.
+            g = "Unknown"
+        elif g == "Unknown":
             if mg == "Male" and float(pv) >= 0.30:
                 g = "Male"
             elif mg == "Female" and float(pv) <= 0.70:

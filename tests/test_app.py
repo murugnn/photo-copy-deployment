@@ -351,7 +351,8 @@ def test_find_match_normal_secret_and_concurrent(tmp_path):
     assert norm_data["matched_image_url"] == "/face/male_star.jpg"
     assert norm_data["match_percent"] == 100
     assert norm_data["cross_gender"] is False
-    assert len(norm_data["top_matches"]) == 3
+    assert norm_data["match_group"] == "men"
+    assert [item["matched_image_url"] for item in norm_data["top_matches"]] == ["/face/male_star.jpg"]
     assert "roast_message" not in norm_data
 
     r_cross = client.post(
@@ -364,6 +365,10 @@ def test_find_match_normal_secret_and_concurrent(tmp_path):
     assert cross_data["success"] is True
     assert cross_data["matched_image_url"] in ("/face/female_star.jpg", "/face/other_star.jpg")
     assert cross_data["cross_gender"] is True
+    assert cross_data["match_group"] == "women"
+    assert {item["matched_image_url"] for item in cross_data["top_matches"]} == {
+        "/face/female_star.jpg", "/face/other_star.jpg",
+    }
     assert "roast_message" not in cross_data
 
     def send_concurrent():
@@ -381,7 +386,7 @@ def test_find_match_normal_secret_and_concurrent(tmp_path):
         assert resp.get_json()["success"] is True
 
 
-def test_match_does_not_fetch_portraits_or_guess_an_uncertain_cross_gender_group(tmp_path):
+def test_uncertain_group_requires_an_explicit_choice_and_never_fetches_portraits(tmp_path):
     flask_app, _, _, _ = _build_test_app(tmp_path)
     index = flask_app.extensions["face_index"]
     index.filenames = tuple(f"https://example.org/{name}" for name in index.filenames)
@@ -393,14 +398,27 @@ def test_match_does_not_fetch_portraits_or_guess_an_uncertain_cross_gender_group
     with patch.object(app_module, "_fetch_remote_bytes") as fetch, patch.object(
         app_module, "extract_landmark_profile", return_value={"eye_brow": (0.5, 0.2, 0.3)}
     ):
-        response = flask_app.test_client().post(
+        client = flask_app.test_client()
+        for mode in ("false", "true"):
+            response = client.post(
+                "/find-match",
+                data={"file": (io.BytesIO(_make_jpeg_bytes()), "photo.jpg"), "cross_gender": mode},
+            )
+            result = response.get_json()
+            assert result["success"] is False
+            assert result["error_code"] == "portrait_group_required"
+        response = client.post(
             "/find-match",
-            data={"file": (io.BytesIO(_make_jpeg_bytes()), "photo.jpg"), "cross_gender": "true"},
+            data={
+                "file": (io.BytesIO(_make_jpeg_bytes()), "photo.jpg"),
+                "cross_gender": "true", "portrait_group": "women",
+            },
         )
     fetch.assert_not_called()
     result = response.get_json()
     assert result["success"] is True
-    assert result["cross_gender_applied"] is False
+    assert result["cross_gender_applied"] is True
+    assert result["match_group"] == "men"
     assert result["matched_image_url"].endswith("/male_star.jpg")
     reasons = result["top_matches"][0]["match_reasons"]
     assert [reason["trait"] for reason in reasons] == ["Overall facial resemblance"]
@@ -515,8 +533,7 @@ def test_gender_classifier_onnx_and_embedding_probe():
     assert {f for _, f in matches} == {"female_match.jpg", "female_diff.jpg"}
 
 
-def test_normal_matching_gender_affinity_and_low_light_clahe():
-    # Same-gender affinity prefers Male match over a slightly closer Female match
+def test_normal_matching_stays_in_group_and_low_light_clahe():
     q = _unit_vec(100, dim=256)
     opp_close = q + 0.05 * _unit_vec(101, dim=256)
     opp_close /= np.linalg.norm(opp_close)
@@ -529,13 +546,48 @@ def test_normal_matching_gender_affinity_and_low_light_clahe():
         genders=["Female", "Male"],
     )
     ranked = idx.best_matches(q, top_k=2, user_gender="Male")
-    assert ranked[0][1] == "male_twin.jpg"
+    assert [filename for _, filename in ranked] == ["male_twin.jpg"]
+    assert [filename for _, filename in idx.best_matches(q, top_k=2, user_gender="Female")] == [
+        "female_near.jpg",
+    ]
 
     dark_img = np.full((120, 120, 3), 25, dtype=np.uint8)
     bright_img = np.full((120, 120, 3), 220, dtype=np.uint8)
     bright_img[60:, :, :] = 90
     assert FacePipeline._enhance_low_light_rgb(dark_img, (10, 100, 100, 10)) is not None
     assert FacePipeline._enhance_low_light_rgb(bright_img, (10, 100, 100, 10)) is None
+
+
+def test_gallery_group_conflicts_are_excluded_instead_of_relabeled():
+    filenames = [f"https://example.org/portrait-{i}.jpg" for i in range(8)]
+    idx = FaceIndex(
+        filenames=filenames,
+        fused_encodings=np.vstack([_unit_vec(300 + i, dim=256) for i in range(8)]),
+        genders=["Female", "Male", "Female", "Female", "Male", "Female", "Male", "Unknown"],
+        display_names=["A", "A", "B", "B", "B", "C", "C", "D"],
+        source_genders={filenames[0]: "Male", filenames[2]: "Female"},
+    )
+    assert idx.genders == ["Unknown", "Male", "Female", "Female", "Unknown", "Unknown", "Unknown", "Unknown"]
+    q = idx.encodings[0]
+    assert {filename for _, filename in idx.matches_in_group(q, "Male", top_k=10)} == {filenames[1]}
+    women = idx.matches_in_group(q, "Female", top_k=10)
+    assert len(women) == 1
+    assert women[0][1] in {filenames[2], filenames[3]}
+
+
+def test_automatic_portrait_group_requires_confident_agreement():
+    classifier = GenderClassifier.__new__(GenderClassifier)
+    for visual, embedded, expected in (
+        (0.92, 0.90, "Male"), (0.08, 0.11, "Female"),
+        (0.56, 0.62, "Unknown"), (0.99, 0.30, "Unknown"),
+    ):
+        embedding_bias = np.log(embedded / (1.0 - embedded))
+        with patch.object(classifier, "predict_male_prob", return_value=visual):
+            group, _ = classifier.classify_with_embedding(
+                np.zeros((2, 2, 3)), (0, 2, 2, 0),
+                query_vec=np.array([1.0]), gender_weights=np.array([0.0]), gender_bias=embedding_bias,
+            )
+        assert group == expected
 
 
 def test_face_augmentation_keeps_the_primary_subject():
@@ -628,7 +680,7 @@ def test_remote_url_index_and_fetch_faces_parsers(tmp_path):
     c = flask_app.test_client()
     r = c.post(
         "/find-match",
-        data={"file": (io.BytesIO(_make_jpeg_bytes()), "q.jpg")},
+        data={"file": (io.BytesIO(_make_jpeg_bytes()), "q.jpg"), "portrait_group": "women"},
         content_type="multipart/form-data",
     )
     payload = r.get_json()
@@ -716,7 +768,7 @@ def test_remote_only_mode_metadata_and_tree_discovery(tmp_path):
 
     res = client.post(
         "/find-match",
-        data={"file": (io.BytesIO(_make_jpeg_bytes()), "selfie.jpg")},
+        data={"file": (io.BytesIO(_make_jpeg_bytes()), "selfie.jpg"), "portrait_group": "men"},
         content_type="multipart/form-data",
     ).get_json()
     assert res["success"] is True
@@ -725,7 +777,10 @@ def test_remote_only_mode_metadata_and_tree_discovery(tmp_path):
     assert res["share_image_url"] == res["matched_image_url"]
     assert client.get("/face-remote/1?v=previous-index-entry").status_code == 404
     assert res["matched_name"] == "Mammootty"
-    hf_item = [m for m in res["top_matches"] if m["display_name"] == "Adriana Lima"][0]
+    hf_item = client.post(
+        "/find-match",
+        data={"file": (io.BytesIO(_make_jpeg_bytes()), "selfie.jpg"), "portrait_group": "women"},
+    ).get_json()["top_matches"][0]
     assert hf_item["matched_image_url"] == hf_url
     assert hf_item["share_image_url"].startswith("/face-remote/0?v=")
 
@@ -734,11 +789,14 @@ def test_remote_only_mode_metadata_and_tree_discovery(tmp_path):
         for mode in ("false", "true"):
             response = client.post(
                 "/find-match",
-                data={"file": (io.BytesIO(_make_jpeg_bytes()), "selfie.jpg"), "cross_gender": mode},
+                data={
+                    "file": (io.BytesIO(_make_jpeg_bytes()), "selfie.jpg"),
+                    "cross_gender": mode, "portrait_group": "men",
+                },
             ).get_json()
             assert response["success"] is True
             assert response["preview_jpeg_base64"]
-            assert response["cross_gender_applied"] is False
+            assert response["cross_gender_applied"] is (mode == "true")
         fetch.assert_not_called()
 
     assert fetch_faces._clean_celebrity_name("pins_scarlett johansson") == "Scarlett Johansson"
@@ -820,7 +878,7 @@ def test_remote_only_mode_metadata_and_tree_discovery(tmp_path):
     assert [f for _, f in distinct] == ["https://cdn.example.org/a1.jpg", "https://cdn.example.org/b1.jpg"]
 
 
-def test_single_branch_rescue_landmark_explanations_and_borderline_cross_gender(tmp_path):
+def test_single_branch_rescue_landmark_explanations_and_manual_cross_gender(tmp_path):
     from face_utils import compare_landmark_profiles
 
     dl_1, sf_1 = _unit_vec(40), _unit_vec(41)
@@ -866,7 +924,6 @@ def test_single_branch_rescue_landmark_explanations_and_borderline_cross_gender(
     assert "jaw & face contour" in expl["difference_note"].lower()
     assert "low-light contrast boost" in expl["photo_note"]
 
-    # Borderline gender cues in Cross-Gender mode still return a valid match instead of failing
     fake_pipeline = MagicMock()
     fake_pipeline.has_yunet = True
     fake_pipeline.has_sface = True
@@ -881,7 +938,6 @@ def test_single_branch_rescue_landmark_explanations_and_borderline_cross_gender(
     )
     fake_clf = MagicMock()
     fake_clf.has_onnx = True
-    # Mock detect_gender returning "Unknown" -> cross-gender fallback still returns top match!
     flask_app = app_module.create_app(
         {
             "TESTING": True,
@@ -893,7 +949,10 @@ def test_single_branch_rescue_landmark_explanations_and_borderline_cross_gender(
     )
     res = flask_app.test_client().post(
         "/find-match",
-        data={"file": (io.BytesIO(_make_jpeg_bytes()), "ambiguous.jpg"), "cross_gender": "true"},
+        data={
+            "file": (io.BytesIO(_make_jpeg_bytes()), "ambiguous.jpg"),
+            "cross_gender": "true", "portrait_group": "women",
+        },
         content_type="multipart/form-data",
     ).get_json()
     assert res["success"] is True
@@ -943,11 +1002,11 @@ def test_gallery_endpoint_and_custom_top_k():
 
     matched = c.post(
         "/find-match",
-        data={"file": (io.BytesIO(_make_jpeg_bytes()), "selfie.jpg"), "top_k": "5"},
+        data={"file": (io.BytesIO(_make_jpeg_bytes()), "selfie.jpg"), "top_k": "2", "portrait_group": "men"},
         content_type="multipart/form-data",
     ).get_json()
     assert matched["success"] is True
-    assert len(matched["top_matches"]) == 5
+    assert len(matched["top_matches"]) == 2
 
 
 def test_indian_gallery_mixes_industries_and_keeps_attribution():
