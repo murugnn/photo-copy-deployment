@@ -41,6 +41,12 @@ def _unit_vec(seed: int, dim: int = 128) -> np.ndarray:
     return v / np.linalg.norm(v)
 
 
+def _appearance_net(group: str) -> MagicMock:
+    net = MagicMock()
+    net.forward.return_value = np.array([[0.9, 0.1] if group == "Male" else [0.1, 0.9]])
+    return net
+
+
 def test_load_image_rgb_applies_exif_and_resizes():
     raw = _make_jpeg_bytes(width=120, height=80, exif_orientation=6)
     arr = load_image_rgb(io.BytesIO(raw), max_dimension=60)
@@ -229,8 +235,7 @@ def _build_test_app(tmp_path):
         dummy_rgb,
     )
 
-    fake_net = MagicMock()
-    fake_net.forward.return_value = np.array([[0.9, 0.1]])
+    fake_net = _appearance_net("Male")
 
     flask_app = app_module.create_app(
         {
@@ -354,6 +359,7 @@ def test_find_match_normal_secret_and_concurrent(tmp_path):
     assert norm_data["match_group"] == "men"
     assert [item["matched_image_url"] for item in norm_data["top_matches"]] == ["/face/male_star.jpg"]
     assert "roast_message" not in norm_data
+    assert "user_gender" not in norm_data
 
     r_cross = client.post(
         "/find-match",
@@ -386,7 +392,7 @@ def test_find_match_normal_secret_and_concurrent(tmp_path):
         assert resp.get_json()["success"] is True
 
 
-def test_uncertain_group_requires_an_explicit_choice_and_never_fetches_portraits(tmp_path):
+def test_uncertain_search_asks_for_a_clearer_photo_and_never_fetches_portraits(tmp_path):
     flask_app, _, _, _ = _build_test_app(tmp_path)
     index = flask_app.extensions["face_index"]
     index.filenames = tuple(f"https://example.org/{name}" for name in index.filenames)
@@ -402,17 +408,19 @@ def test_uncertain_group_requires_an_explicit_choice_and_never_fetches_portraits
         for mode in ("false", "true"):
             response = client.post(
                 "/find-match",
-                data={"file": (io.BytesIO(_make_jpeg_bytes()), "photo.jpg"), "cross_gender": mode},
+                data={
+                    "file": (io.BytesIO(_make_jpeg_bytes()), "photo.jpg"),
+                    "cross_gender": mode, "portrait_group": "women",
+                },
             )
             result = response.get_json()
             assert result["success"] is False
-            assert result["error_code"] == "portrait_group_required"
+            assert result["error_code"] == "clearer_photo_required"
+            assert "front-facing photo" in result["error"]
+        classifier.classify_with_embedding.return_value = ("Female", 0.10)
         response = client.post(
             "/find-match",
-            data={
-                "file": (io.BytesIO(_make_jpeg_bytes()), "photo.jpg"),
-                "cross_gender": "true", "portrait_group": "women",
-            },
+            data={"file": (io.BytesIO(_make_jpeg_bytes()), "photo.jpg"), "cross_gender": "true"},
         )
     fetch.assert_not_called()
     result = response.get_json()
@@ -590,6 +598,35 @@ def test_automatic_portrait_group_requires_confident_agreement():
         assert group == expected
 
 
+def test_automatic_matching_retries_a_second_crop_with_gallery_corroboration():
+    classifier = GenderClassifier.__new__(GenderClassifier)
+    classifier.has_onnx = True
+    direct = MagicMock(return_value="Male")
+    withheld = MagicMock(return_value="Female")
+    for gallery, expected in ((direct, "Male"), (withheld, "Unknown")):
+        with patch.object(classifier, "predict_male_prob", side_effect=[0.085, 0.996]) as predict:
+            group, _ = classifier.classify_with_embedding(
+                np.zeros((2, 2, 3)), (0, 2, 2, 0), yunet_row=np.ones(15),
+                query_vec=np.array([1.0]), gender_weights=np.array([1.65]), gallery_group=gallery,
+            )
+        assert group == expected
+        assert predict.call_count == 2
+        gallery.assert_called_once()
+
+
+def test_gallery_corroboration_requires_agreement_across_distinct_people():
+    names = ["Repeated"] * 8 + [f"Person {i}" for i in range(7)]
+    idx = FaceIndex(
+        filenames=[f"portrait-{i}.jpg" for i in range(len(names))],
+        fused_encodings=np.vstack([_unit_vec(500 + i, dim=256) for i in range(len(names))]),
+        display_names=names,
+        genders=["Male"] * 8 + ["Female"] * 7,
+    )
+    similarities = np.linspace(0.65, 0.31, len(names))
+    assert idx.supported_gallery_group(similarities) == "Female"
+    assert idx.supported_gallery_group(similarities * 0.8) == "Unknown"
+
+
 def test_face_augmentation_keeps_the_primary_subject():
     pipeline = FacePipeline()
     rgb = np.full((120, 200, 3), 25, dtype=np.uint8)
@@ -674,13 +711,13 @@ def test_remote_url_index_and_fetch_faces_parsers(tmp_path):
             "DB_FOLDER": str(tmp_path),
             "FACE_INDEX": idx,
             "FACE_PIPELINE": fake_pipeline,
-            "GENDER_NET": None,
+            "GENDER_NET": _appearance_net("Female"),
         }
     )
     c = flask_app.test_client()
     r = c.post(
         "/find-match",
-        data={"file": (io.BytesIO(_make_jpeg_bytes()), "q.jpg"), "portrait_group": "women"},
+        data={"file": (io.BytesIO(_make_jpeg_bytes()), "q.jpg")},
         content_type="multipart/form-data",
     )
     payload = r.get_json()
@@ -754,7 +791,7 @@ def test_remote_only_mode_metadata_and_tree_discovery(tmp_path):
             "REMOTE_ONLY_DB": True,
             "FACE_INDEX": idx,
             "FACE_PIPELINE": fake_pipeline,
-            "GENDER_NET": None,
+            "GENDER_NET": _appearance_net("Male"),
         }
     )
     client = flask_app.test_client()
@@ -768,7 +805,7 @@ def test_remote_only_mode_metadata_and_tree_discovery(tmp_path):
 
     res = client.post(
         "/find-match",
-        data={"file": (io.BytesIO(_make_jpeg_bytes()), "selfie.jpg"), "portrait_group": "men"},
+        data={"file": (io.BytesIO(_make_jpeg_bytes()), "selfie.jpg")},
         content_type="multipart/form-data",
     ).get_json()
     assert res["success"] is True
@@ -779,7 +816,7 @@ def test_remote_only_mode_metadata_and_tree_discovery(tmp_path):
     assert res["matched_name"] == "Mammootty"
     hf_item = client.post(
         "/find-match",
-        data={"file": (io.BytesIO(_make_jpeg_bytes()), "selfie.jpg"), "portrait_group": "women"},
+        data={"file": (io.BytesIO(_make_jpeg_bytes()), "selfie.jpg"), "cross_gender": "true"},
     ).get_json()["top_matches"][0]
     assert hf_item["matched_image_url"] == hf_url
     assert hf_item["share_image_url"].startswith("/face-remote/0?v=")
@@ -791,7 +828,7 @@ def test_remote_only_mode_metadata_and_tree_discovery(tmp_path):
                 "/find-match",
                 data={
                     "file": (io.BytesIO(_make_jpeg_bytes()), "selfie.jpg"),
-                    "cross_gender": mode, "portrait_group": "men",
+                    "cross_gender": mode,
                 },
             ).get_json()
             assert response["success"] is True
@@ -878,7 +915,7 @@ def test_remote_only_mode_metadata_and_tree_discovery(tmp_path):
     assert [f for _, f in distinct] == ["https://cdn.example.org/a1.jpg", "https://cdn.example.org/b1.jpg"]
 
 
-def test_single_branch_rescue_landmark_explanations_and_manual_cross_gender(tmp_path):
+def test_single_branch_rescue_landmark_explanations_and_automatic_cross_gender(tmp_path):
     from face_utils import compare_landmark_profiles
 
     dl_1, sf_1 = _unit_vec(40), _unit_vec(41)
@@ -936,22 +973,20 @@ def test_single_branch_rescue_landmark_explanations_and_manual_cross_gender(tmp_
         None,
         np.zeros((100, 100, 3), dtype=np.uint8),
     )
-    fake_clf = MagicMock()
-    fake_clf.has_onnx = True
     flask_app = app_module.create_app(
         {
             "TESTING": True,
             "REMOTE_ONLY_DB": True,
             "FACE_INDEX": idx,
             "FACE_PIPELINE": fake_pipeline,
-            "GENDER_NET": fake_clf,
+            "GENDER_NET": _appearance_net("Female"),
         }
     )
     res = flask_app.test_client().post(
         "/find-match",
         data={
             "file": (io.BytesIO(_make_jpeg_bytes()), "ambiguous.jpg"),
-            "cross_gender": "true", "portrait_group": "women",
+            "cross_gender": "true",
         },
         content_type="multipart/form-data",
     ).get_json()
@@ -988,7 +1023,7 @@ def test_gallery_endpoint_and_custom_top_k():
         "REMOTE_ONLY_DB": True,
         "FACE_INDEX": idx,
         "FACE_PIPELINE": fake_pipeline,
-        "GENDER_NET": None,
+        "GENDER_NET": _appearance_net("Male"),
     })
     c = flask_app.test_client()
 
@@ -1002,7 +1037,7 @@ def test_gallery_endpoint_and_custom_top_k():
 
     matched = c.post(
         "/find-match",
-        data={"file": (io.BytesIO(_make_jpeg_bytes()), "selfie.jpg"), "top_k": "2", "portrait_group": "men"},
+        data={"file": (io.BytesIO(_make_jpeg_bytes()), "selfie.jpg"), "top_k": "2"},
         content_type="multipart/form-data",
     ).get_json()
     assert matched["success"] is True

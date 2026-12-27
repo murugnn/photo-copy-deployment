@@ -57,7 +57,6 @@ logging.basicConfig(
 logger = logging.getLogger("photocopy")
 
 CANONICAL_HOME = "https://photocopy-in.onrender.com/"
-PORTRAIT_GROUPS = {"men": "Male", "women": "Female"}
 
 THUMB_CACHE_MAX_ITEMS = max(32, int(os.environ.get("THUMB_CACHE_MAX_ITEMS", "160")))
 THUMB_SIZE_THRESHOLD_BYTES = 220 * 1024
@@ -169,12 +168,10 @@ def find_best_matches(
     top_k: int = 3,
     use_flip_tta: bool = True,
     context_out: dict[str, Any] | None = None,
-    portrait_group: str | None = None,
 ) -> tuple[list[tuple[float, str]], str | None, str | None, int]:
     """
     Decodes uploaded image in memory, runs Dual-Engine extraction with Flip-TTA +
-    lighting/padding/rotation/tilt recovery, classifies gender via ONNX + Embedding consensus,
-    and returns `(matches_list, user_gender, error_message, http_status)`.
+    lighting/padding/rotation/tilt recovery, and routes the search automatically.
     """
     if face_index is None or len(face_index) == 0:
         return (
@@ -220,10 +217,15 @@ def find_best_matches(
             200,
         )
 
-    if portrait_group in GENDER_LIST:
-        user_gender = portrait_group
-    elif isinstance(gender_net, GenderClassifier):
-        user_gender, _ = gender_net.classify_with_embedding(
+    standard_similarities = None
+
+    def gallery_group() -> str:
+        nonlocal standard_similarities
+        standard_similarities, _ = face_index._query_similarities(query_vec, sface_weight=STANDARD_SFACE_WEIGHT)
+        return face_index.supported_gallery_group(standard_similarities)
+
+    if isinstance(gender_net, GenderClassifier):
+        predicted_group, _ = gender_net.classify_with_embedding(
             oriented_rgb,
             primary_box,
             yunet_row=yunet_row,
@@ -231,9 +233,10 @@ def find_best_matches(
             gender_weights=face_index.gender_weights,
             gender_bias=face_index.gender_bias,
             flip_tta=True,
+            gallery_group=gallery_group,
         )
     else:
-        user_gender = detect_gender(
+        predicted_group = detect_gender(
             gender_net,
             oriented_rgb,
             primary_box,
@@ -257,34 +260,36 @@ def find_best_matches(
             }
         )
 
-    if user_gender not in GENDER_LIST:
+    if predicted_group not in GENDER_LIST:
         if context_out is not None:
-            context_out["error_code"] = "portrait_group_required"
+            context_out["error_code"] = "clearer_photo_required"
         return (
-            [], user_gender,
-            "Portrait group unclear. Choose Men or Women under Portrait group and try again.",
+            [], predicted_group,
+            "Try a clearer portrait. Use a well-lit, front-facing photo of one person.",
             200,
         )
 
-    target_group = user_gender
+    target_group = predicted_group
     if secret_mode:
-        target_group = "Female" if user_gender == "Male" else "Male"
-    similarities, _ = face_index._query_similarities(
-        query_vec,
-        neutral=secret_mode,
-        sface_weight=None if secret_mode else STANDARD_SFACE_WEIGHT,
-    )
+        target_group = "Female" if predicted_group == "Male" else "Male"
+    similarities = standard_similarities
+    if secret_mode or similarities is None:
+        similarities, _ = face_index._query_similarities(
+            query_vec,
+            neutral=secret_mode,
+            sface_weight=None if secret_mode else STANDARD_SFACE_WEIGHT,
+        )
     matches = face_index.matches_in_group(
         query_vec, target_group, db_folder=db_folder, gender_net=gender_net,
         pipeline=pipeline, net_lock=net_lock, top_k=top_k,
         diversity_threshold=0.72, similarities=similarities,
     )
     if not matches:
-        return [], user_gender, "No matches in this collection. Try the other match mode.", 200
+        return [], predicted_group, "No matches in this collection. Try the other match mode.", 200
     if context_out is not None:
         context_out["cross_gender_applied"] = secret_mode
         context_out["match_group"] = "men" if target_group == "Male" else "women"
-    return matches, user_gender, None, 200
+    return matches, predicted_group, None, 200
 
 
 def create_app(test_config: dict[str, Any] | None = None) -> Flask:
@@ -652,9 +657,6 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             request.form.get("cross_gender", "").lower() == "true"
             or request.form.get("secret_mode", "").lower() == "true"
         )
-        portrait_group = request.form.get("portrait_group", "auto").strip().lower()
-        if portrait_group != "auto" and portrait_group not in PORTRAIT_GROUPS:
-            return jsonify({"success": False, "error": "Choose Automatic, Men, or Women."}), 400
         req_top_k = request.form.get("top_k", default=3, type=int)
         top_k = max(1, min(12, req_top_k if req_top_k is not None else 3))
         idx: FaceIndex | None = current_app.extensions.get("face_index")
@@ -663,7 +665,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         net_lock: threading.Lock = current_app.extensions["gender_lock"]
         match_ctx: dict[str, Any] = {}
 
-        matches, user_gender, error, status_code = find_best_matches(
+        matches, _, error, status_code = find_best_matches(
             image_source=file.stream,
             face_index=idx,
             pipeline=pipeline_obj,
@@ -674,7 +676,6 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             top_k=top_k,
             use_flip_tta=bool(current_app.config.get("USE_FLIP_TTA", True)),
             context_out=match_ctx,
-            portrait_group=PORTRAIT_GROUPS.get(portrait_group),
         )
 
         if error:
@@ -816,7 +817,6 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 "difference_note": best["difference_note"],
                 "photo_note": best["photo_note"],
                 "top_matches": top_matches,
-                "user_gender": user_gender,
                 "cross_gender": is_cross_gender,
                 "cross_gender_applied": cross_gender_applied,
                 "match_group": match_ctx["match_group"],

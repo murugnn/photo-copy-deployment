@@ -12,7 +12,7 @@ People with a selfie or portrait who want to see their closest public-figure loo
 
 ## Purpose
 
-Make the first match easy to try and give each result a useful side-by-side comparison. Show which collection the search used and let users correct the automatic portrait group.
+Make the first match easy to try and give each result a useful side-by-side comparison. Route matches automatically and ask for a clearer photo when the match evidence is inconclusive.
 
 ## Operating Context
 

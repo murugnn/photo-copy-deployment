@@ -28,7 +28,6 @@ create_db.py
 fetch_faces.py
 requirements-dev.txt
 remote_candidates.json
-remote_faces.json
 static/generic_face_database/
 face_encodings.npy
 face_genders.npy

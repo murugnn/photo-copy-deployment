@@ -5,9 +5,9 @@ import {
     getPortraitSources,
     preparePortraitBlob,
     requestCelebrityMatches,
-} from './api.js?v=11';
+} from './api.js?v=12';
 import { RibbonStage } from './ribbonStage.js';
-import { UploadController } from './uploadController.js?v=9';
+import { UploadController } from './uploadController.js?v=10';
 import { SpiralScene } from './spiral/SpiralScene.js';
 import { DetailView } from './detailView.js?v=10';
 
@@ -114,7 +114,6 @@ class PhotoCopyApp {
                 previewUrl: this.upload.previewUrl,
                 sampleName: this.sampleName,
                 crossGender: nextCross,
-                portraitGroup: this.portraitGroup,
             });
         });
 
@@ -169,13 +168,12 @@ class PhotoCopyApp {
         this.ribbons.playEntrance({ skipDelay: false });
     }
 
-    async startSearchFlow({ photo, previewUrl, sampleName, crossGender, portraitGroup = 'auto' }) {
+    async startSearchFlow({ photo, previewUrl, sampleName, crossGender }) {
         this.upload.clearError();
         this.submittedPhoto = photo;
         this.userPreviewDataUrl = previewUrl;
         this.sampleName = sampleName;
         this.crossGender = Boolean(crossGender);
-        this.portraitGroup = portraitGroup;
 
         document.getElementById('spiralUserThumb').src = previewUrl;
         document.getElementById('spiralUserCaption').textContent = sampleName || 'Your portrait';
@@ -210,7 +208,6 @@ class PhotoCopyApp {
             const { data, matches } = await requestCelebrityMatches({
                 blob: preparedBlob,
                 crossGender: this.crossGender,
-                portraitGroup,
                 signal: controller.signal,
             });
             if (controller.signal.aborted) return;
@@ -227,7 +224,7 @@ class PhotoCopyApp {
             this.setView('home');
             this.ribbons.playEntrance({ skipDelay: true });
             this.upload.showError(msg);
-            if (err.code === 'portrait_group_required') this.upload.portraitGroup.focus();
+            if (err.code === 'clearer_photo_required') document.getElementById('replacePhotoBtn').focus();
         } finally {
             clearTimeout(timer);
             clearTimeout(swapStatusCopy);
@@ -239,7 +236,6 @@ class PhotoCopyApp {
         this.matches = (matches || []).slice(0, APP_CONFIG.topMatchesCount);
         this.activeMatchIndex = 0;
         this.userLandmarkProfile = data.user_landmark_profile || null;
-        this.matchGroup = data.match_group;
 
         if (data.preview_jpeg_base64) {
             this.userPreviewDataUrl = `data:image/jpeg;base64,${data.preview_jpeg_base64}`;
@@ -281,11 +277,10 @@ class PhotoCopyApp {
             if (this.webglBroken) this.spiralFallback.hidden = true;
         } else {
             const mode = this.crossGender ? 'Cross-gender' : 'Standard';
-            const group = this.matchGroup === 'men' ? 'Men' : 'Women';
-            document.getElementById('spiralModeText').textContent = `${mode} · ${group}`;
-            const nextGroup = group === 'Men' ? 'women' : 'men';
+            document.getElementById('spiralModeText').textContent = mode;
+            const nextMode = this.crossGender ? 'Standard' : 'Cross-gender';
             document.getElementById('spiralModeToggleBtn').setAttribute(
-                'aria-label', `${mode} match for ${group.toLowerCase()}. Switch to ${nextGroup}.`,
+                'aria-label', `${mode} match. Switch to ${nextMode}.`,
             );
             if (this.webglBroken) this.spiralFallback.hidden = false;
         }

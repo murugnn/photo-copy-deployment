@@ -10,7 +10,7 @@ import threading
 import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
-from typing import BinaryIO, Sequence
+from typing import BinaryIO, Callable, Sequence
 
 import cv2
 import face_recognition
@@ -315,8 +315,9 @@ class GenderClassifier:
         gender_weights: np.ndarray | None = None,
         gender_bias: float = 0.0,
         flip_tta: bool = True,
+        gallery_group: Callable[[], str] | None = None,
     ) -> tuple[str, float | None]:
-        """Combines visual ONNX prediction with embedding-space gender logistic probe."""
+        """Route lookalike searches using visual and embedding evidence."""
         p_vis = self.predict_male_prob(
             image_rgb, face_box, yunet_row=yunet_row, flip_tta=flip_tta
         )
@@ -342,6 +343,29 @@ class GenderClassifier:
             return "Male", p_final
         if p_final <= 0.35 and (p_vis is None or p_vis <= 0.45) and (p_emb is None or p_emb <= 0.60):
             return "Female", p_final
+
+        if yunet_row is None or p_vis is None or not self.has_onnx:
+            return "Unknown", p_final
+
+        # Landmark alignment can distort oblique faces and tightly framed portraits.
+        # Retry the same subject with a crop centered on the detected face box.
+        p_box = self.predict_male_prob(image_rgb, face_box, flip_tta=flip_tta)
+        if p_box is None:
+            return "Unknown", p_final
+        p_visual_retry = (p_vis + p_box) / 2
+        retry_score = p_visual_retry if p_emb is None else 0.65 * p_visual_retry + 0.35 * p_emb
+        if retry_score >= 0.65 and p_vis >= 0.50 and p_box >= 0.55 and (p_emb is None or p_emb >= 0.50):
+            return "Male", retry_score
+        if retry_score <= 0.35 and p_vis <= 0.50 and p_box <= 0.45 and (p_emb is None or p_emb <= 0.50):
+            return "Female", retry_score
+
+        # A strong second crop can resolve conflicting readings when both the
+        # embedding classifier and nearby distinct archive portraits support it.
+        if gallery_group is not None and p_emb is not None:
+            if p_box >= 0.75 and p_emb >= 0.70 and gallery_group() == "Male":
+                return "Male", retry_score
+            if p_box <= 0.25 and p_emb <= 0.30 and gallery_group() == "Female":
+                return "Female", retry_score
         return "Unknown", p_final
 
 
@@ -1634,6 +1658,25 @@ class FaceIndex:
             q_neutral = _l2_normalize(q - float(np.dot(q, self._gender_unit)) * self._gender_unit)
             return np.einsum("ij,j->i", self.encodings, q_neutral) * self._neutral_inv_norms, False
         return np.einsum("ij,j->i", self.encodings, q), False
+
+    def supported_gallery_group(self, similarities: np.ndarray) -> str:
+        """Check for strong agreement among close, distinctly named portraits."""
+        nearby = np.flatnonzero(similarities >= 0.30)
+        nearby = nearby[np.argsort(-similarities[nearby], kind="stable")]
+        with self._lock:
+            genders = list(self.genders)
+        seen_people: set[str] = set()
+        votes: Counter[str] = Counter()
+        for i in nearby:
+            person, group = self.person_keys[i], genders[i]
+            if not person or person in seen_people or group not in GENDER_LIST:
+                continue
+            seen_people.add(person)
+            votes[group] += 1
+            if len(seen_people) == 8:
+                winner, count = votes.most_common(1)[0]
+                return winner if count >= 7 else "Unknown"
+        return "Unknown"
 
     def best_matches(
         self,

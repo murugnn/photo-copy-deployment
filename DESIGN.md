@@ -45,4 +45,4 @@ The viewfinder fills the phone screen and adapts to landscape. Safe-area padding
 
 ## Match settings
 
-After photo selection, a labeled native select sits beside the primary action. Automatic is the default. The select receives focus when the app needs a manual choice, with the original preview still visible. The results control shows the search mode and collection and switches between the two modes using the same portrait.
+After photo selection, the primary action sits below the match mode. The results control switches modes using the same portrait. If the app needs a clearer photo, the original preview stays visible and focus moves to Replace photo.

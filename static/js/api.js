@@ -92,11 +92,10 @@ export async function fetchGalleryPage({ offset = 0, limit = APP_CONFIG.galleryP
     return response.json();
 }
 
-export async function requestCelebrityMatches({ blob, crossGender, portraitGroup, signal }) {
+export async function requestCelebrityMatches({ blob, crossGender, signal }) {
     const form = new FormData();
     form.append('file', blob, 'portrait.jpg');
     form.append('cross_gender', String(Boolean(crossGender)));
-    form.append('portrait_group', portraitGroup);
     form.append('top_k', String(APP_CONFIG.topMatchesCount));
 
     const response = await fetch('/find-match', {
